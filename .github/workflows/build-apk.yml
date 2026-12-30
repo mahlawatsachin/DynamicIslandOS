@@ -22,11 +22,10 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK 35
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Accept SDK licenses & ensure SDK 35
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Setup Gradle 8.8
         uses: gradle/actions/setup-gradle@v4
@@ -37,13 +36,13 @@ jobs:
         run: gradle :app:assembleRelease --no-daemon
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/DynamicIslandOS-stable.apk
+        run: cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/DynamicIslandOS-v1.0.0-stable.apk
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DynamicIslandOS-stable-apk
-          path: app/build/outputs/apk/release/DynamicIslandOS-stable.apk
+          name: DynamicIslandOS-v1.0.0-stable-apk
+          path: app/build/outputs/apk/release/DynamicIslandOS-v1.0.0-stable.apk
 
       - name: Publish GitHub Release on Tag
         if: startsWith(github.ref, 'refs/tags/v')
@@ -51,8 +50,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${GITHUB_REF_NAME}" \
-            app/build/outputs/apk/release/DynamicIslandOS-stable.apk \
+            app/build/outputs/apk/release/DynamicIslandOS-v1.0.0-stable.apk \
             --title "DynamicIslandOS ${GITHUB_REF_NAME} (Stable)" \
-            --notes "Automated signed release build for DynamicIslandOS (${GITHUB_REF_NAME})." \
+            --notes "Automated signed, R8-shrunk release build (~1.2 MB) for DynamicIslandOS (${GITHUB_REF_NAME})." \
             --latest || gh release upload "${GITHUB_REF_NAME}" \
-            app/build/outputs/apk/release/DynamicIslandOS-stable.apk --clobber
+            app/build/outputs/apk/release/DynamicIslandOS-v1.0.0-stable.apk --clobber
