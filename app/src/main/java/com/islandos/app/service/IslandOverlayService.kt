@@ -35,6 +35,7 @@ import com.islandos.app.data.CalibrationStore
 import com.islandos.app.data.IslandStateRepository
 import com.islandos.app.model.CalibrationSettings
 import com.islandos.app.model.IslandState
+import com.islandos.app.model.PillTapAction
 import com.islandos.app.ui.MainActivity
 import com.islandos.app.ui.components.DynamicIslandComposable
 import com.islandos.app.ui.components.IslandDimensions
@@ -246,7 +247,21 @@ class IslandOverlayService : LifecycleService() {
                         DynamicIslandComposable(
                             state = state,
                             calibration = calibration,
-                            onTap = { IslandStateRepository.toggleExpand() },
+                            onTap = {
+                                val current = state
+                                if (calibration.pillTapAction == PillTapAction.OPEN_APP && current !is IslandState.Expanded) {
+                                    val target = when (current) {
+                                        is IslandState.Compact -> current.activity
+                                        is IslandState.Split -> current.primary
+                                        else -> null
+                                    }
+                                    if (target != null) {
+                                        IslandActionBridge.onOpenSourceApp(this@IslandOverlayService, target)
+                                    }
+                                } else {
+                                    IslandStateRepository.toggleExpand()
+                                }
+                            },
                             onLongPress = { IslandStateRepository.expand() },
                             onSwipeUp = { IslandStateRepository.collapse() },
                             onSecondaryTap = { IslandStateRepository.promoteSecondary() },
@@ -357,8 +372,8 @@ class IslandOverlayService : LifecycleService() {
             }
 
             is IslandState.Expanded -> {
-                val cardW = IslandDimensions.ExpandedWidth.value.toInt()
-                val cardH = IslandDimensions.expandedHeightFor(state.activity.type).value.toInt()
+                val cardW = calibration.expandedWidthDp.coerceIn(280, 390)
+                val cardH = IslandDimensions.expandedHeightFor(state.activity.type, calibration).value.toInt()
                 (cardW + 32) to (cardH + 36)
             }
         }

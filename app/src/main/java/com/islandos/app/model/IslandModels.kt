@@ -17,9 +17,27 @@ enum class ActivityType {
     VOLUME,
     FLASHLIGHT,
     CONNECTIVITY,
+    NAVIGATION,
     MEDIA,
     DELIVERY,
     ALERT,
+}
+
+/**
+ * Accent color strategy for the Dynamic Island UI and expanded bar.
+ */
+enum class ExpandAccentMode(val label: String) {
+    DYNAMIC("Dynamic"),
+    LAGOON("Lagoon"),
+    MONOCHROME("Mono"),
+}
+
+/**
+ * Primary tap behavior when touching the Compact or Split pill.
+ */
+enum class PillTapAction(val label: String) {
+    TOGGLE_EXPAND("Expand"),
+    OPEN_APP("Open App"),
 }
 
 /**
@@ -47,11 +65,16 @@ data class IslandActivity(
     val otpCode: String? = null,
     val autoDismissMs: Long? = null,
     /**
-     * Semantic status tag used by system event cards (e.g., `"charging"`, `"low"`, `"full"`,
-     * `"silent"`, `"vibrate"`, `"ring"`, `"airplane_on"`, `"airplane_off"`, `"offline"`,
-     * `"online"`, `"connected"`, `"disconnected"`).
+     * Semantic status tag used by system event and navigation cards (e.g., `"charging"`,
+     * `"low"`, `"full"`, `"silent"`, `"vibrate"`, `"ring"`, `"airplane_on"`, `"offline"`,
+     * `"online"`, `"turn_left"`, `"turn_right"`, `"uturn"`, `"roundabout"`, `"straight"`,
+     * `"arrive"`, `"merge"`, `"exit"`).
      */
     val statusTag: String? = null,
+    /** Optional short ETA/distance pill text shown in Compact navigation view (e.g. `"250m"` or `"8 min"`). */
+    val navDistance: String? = null,
+    /** Optional full ETA summary shown inside Expanded navigation card (e.g. `"12 min · 4.2 km"`). */
+    val navEta: String? = null,
 ) {
     /** Normalized progress clamped to 0..1 when available. */
     val clampedProgress: Float?
@@ -80,7 +103,8 @@ sealed interface IslandState {
 }
 
 /**
- * User-calibrated cutout geometry and Android event toggles persisted in DataStore Preferences.
+ * User-calibrated cutout geometry, Android event toggles, and notification expand-bar
+ * customization persisted in DataStore Preferences.
  */
 data class CalibrationSettings(
     val offsetX: Int = 0,
@@ -89,6 +113,7 @@ data class CalibrationSettings(
     val pillHeightDp: Int = 36,
     val isEnabled: Boolean = false,
     val showIdleCutout: Boolean = true,
+    // Android System Events
     val eventBattery: Boolean = true,
     val eventAudioDevices: Boolean = true,
     val eventRingerMode: Boolean = true,
@@ -96,6 +121,19 @@ data class CalibrationSettings(
     val eventConnectivity: Boolean = true,
     val eventVolume: Boolean = false,
     val eventOtp: Boolean = true,
+    val eventNavigation: Boolean = true,
+    // Notification Expand Bar Customization
+    val expandedWidthDp: Int = 356,
+    val expandedCornerRadiusDp: Int = 28,
+    val expandedHeightOffsetDp: Int = 0,
+    val expandedBgOpacityPercent: Int = 100,
+    val borderOpacityPercent: Int = 12,
+    val expandAccentMode: ExpandAccentMode = ExpandAccentMode.DYNAMIC,
+    val notificationAutoDismissSeconds: Int = 6,
+    val autoExpandNotifications: Boolean = false,
+    val pillTapAction: PillTapAction = PillTapAction.TOGGLE_EXPAND,
+    val swipeUpToCollapse: Boolean = true,
+    val showSecondaryChip: Boolean = true,
 ) {
     companion object {
         val DEFAULT = CalibrationSettings()

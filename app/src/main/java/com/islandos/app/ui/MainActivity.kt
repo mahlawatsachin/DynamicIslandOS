@@ -38,6 +38,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AirplanemodeActive
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bluetooth
@@ -50,6 +51,8 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.OpenInFull
@@ -57,7 +60,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Splitscreen
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -100,8 +102,10 @@ import com.islandos.app.data.CalibrationStore
 import com.islandos.app.data.IslandStateRepository
 import com.islandos.app.model.ActivityType
 import com.islandos.app.model.CalibrationSettings
+import com.islandos.app.model.ExpandAccentMode
 import com.islandos.app.model.IslandActivity
 import com.islandos.app.model.IslandState
+import com.islandos.app.model.PillTapAction
 import com.islandos.app.service.IslandActionBridge
 import com.islandos.app.service.IslandNotificationListener
 import com.islandos.app.service.IslandOverlayService
@@ -421,13 +425,151 @@ private fun DashboardScreen(calibrationStore: CalibrationStore) {
                 )
                 EventDivider()
                 EventToggleRow(
-                    icon = Icons.Rounded.VolumeUp,
+                    icon = Icons.Rounded.Navigation,
+                    accent = IslandTokens.Blue,
+                    title = "Turn-by-Turn Navigation",
+                    subtitle = "Google Maps, Waze & Mappls arrows + ETA",
+                    checked = calibration.eventNavigation,
+                    onCheckedChange = { enabled ->
+                        scope.launch { calibrationStore.setEventNavigation(enabled) }
+                    },
+                )
+                EventDivider()
+                EventToggleRow(
+                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
                     accent = IslandTokens.Blue,
                     title = "Volume Level Pill",
                     subtitle = "Optional media volume bar inside the island",
                     checked = calibration.eventVolume,
                     onCheckedChange = { enabled ->
                         scope.launch { calibrationStore.setEventVolume(enabled) }
+                    },
+                )
+            }
+        }
+
+        // Notification Expand Bar Customization
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionTitle(title = "Expand Bar Customization")
+                TextButton(
+                    onClick = { scope.launch { calibrationStore.resetExpandBarStyle() } },
+                    colors = ButtonDefaults.textButtonColors(contentColor = IslandTokens.Lagoon),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Reset", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        item {
+            FrostedCard(contentPadding = 16.dp) {
+                CalibrationSlider(
+                    label = "Expanded Width",
+                    value = calibration.expandedWidthDp,
+                    valueRange = 280f..390f,
+                    unit = "dp",
+                    onValueChange = { value -> scope.launch { calibrationStore.setExpandedWidthDp(value) } },
+                )
+                CalibrationSlider(
+                    label = "Corner Radius",
+                    value = calibration.expandedCornerRadiusDp,
+                    valueRange = 16f..36f,
+                    unit = "dp",
+                    onValueChange = { value -> scope.launch { calibrationStore.setExpandedCornerRadiusDp(value) } },
+                )
+                CalibrationSlider(
+                    label = "Height Adjustment",
+                    value = calibration.expandedHeightOffsetDp,
+                    valueRange = -16f..36f,
+                    unit = "dp",
+                    onValueChange = { value -> scope.launch { calibrationStore.setExpandedHeightOffsetDp(value) } },
+                )
+                CalibrationSlider(
+                    label = "Background Opacity",
+                    value = calibration.expandedBgOpacityPercent,
+                    valueRange = 75f..100f,
+                    unit = "%",
+                    onValueChange = { value -> scope.launch { calibrationStore.setExpandedBgOpacityPercent(value) } },
+                )
+                CalibrationSlider(
+                    label = "Border Glow Opacity",
+                    value = calibration.borderOpacityPercent,
+                    valueRange = 0f..40f,
+                    unit = "%",
+                    onValueChange = { value -> scope.launch { calibrationStore.setBorderOpacityPercent(value) } },
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+                OptionSelectorRow(
+                    title = "Accent Style",
+                    options = ExpandAccentMode.entries.map { it.name to it.label },
+                    selectedKey = calibration.expandAccentMode.name,
+                    onSelect = { key ->
+                        ExpandAccentMode.entries.firstOrNull { it.name == key }?.let { mode ->
+                            scope.launch { calibrationStore.setExpandAccentMode(mode) }
+                        }
+                    },
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+                OptionSelectorRow(
+                    title = "Banner Auto-Dismiss",
+                    options = listOf("3" to "3s", "6" to "6s", "10" to "10s", "15" to "15s"),
+                    selectedKey = calibration.notificationAutoDismissSeconds.toString(),
+                    onSelect = { key ->
+                        key.toIntOrNull()?.let { sec ->
+                            scope.launch { calibrationStore.setNotificationAutoDismissSeconds(sec) }
+                        }
+                    },
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+                OptionSelectorRow(
+                    title = "Pill Tap Action",
+                    options = PillTapAction.entries.map { it.name to it.label },
+                    selectedKey = calibration.pillTapAction.name,
+                    onSelect = { key ->
+                        PillTapAction.entries.firstOrNull { it.name == key }?.let { action ->
+                            scope.launch { calibrationStore.setPillTapAction(action) }
+                        }
+                    },
+                )
+
+                EventDivider()
+                CompactSwitchRow(
+                    title = "Auto-Expand Notifications",
+                    subtitle = "Open message & alert cards automatically",
+                    checked = calibration.autoExpandNotifications,
+                    onCheckedChange = { enabled ->
+                        scope.launch { calibrationStore.setAutoExpandNotifications(enabled) }
+                    },
+                )
+                EventDivider()
+                CompactSwitchRow(
+                    title = "Swipe Up to Collapse",
+                    subtitle = "Drag expanded card upward to dismiss",
+                    checked = calibration.swipeUpToCollapse,
+                    onCheckedChange = { enabled ->
+                        scope.launch { calibrationStore.setSwipeUpToCollapse(enabled) }
+                    },
+                )
+                EventDivider()
+                CompactSwitchRow(
+                    title = "Show Secondary Split Chip",
+                    subtitle = "Top-right badge to switch active tasks",
+                    checked = calibration.showSecondaryChip,
+                    onCheckedChange = { show ->
+                        scope.launch { calibrationStore.setShowSecondaryChip(show) }
                     },
                 )
             }
@@ -647,6 +789,25 @@ private fun DashboardScreen(calibrationStore: CalibrationStore) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         TestTriggerButton(
+                            label = "NAV",
+                            icon = Icons.Rounded.Navigation,
+                            accent = IslandTokens.Blue,
+                            modifier = Modifier.weight(1f),
+                            onClick = { pushMockNavigation() },
+                        )
+                        TestTriggerButton(
+                            label = "ALERT",
+                            icon = Icons.Rounded.Notifications,
+                            accent = IslandTokens.Sky,
+                            modifier = Modifier.weight(1f),
+                            onClick = { pushMockAlert(calibration) },
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TestTriggerButton(
                             label = "EXPAND / COLLAPSE",
                             icon = Icons.Rounded.OpenInFull,
                             accent = IslandTokens.Sky,
@@ -795,7 +956,13 @@ private fun LivePreviewCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (state is IslandState.Expanded) 168.dp else 64.dp)
+                .height(
+                    if (state is IslandState.Expanded) {
+                        (168 + maxOf(0, calibration.expandedHeightOffsetDp)).dp
+                    } else {
+                        64.dp
+                    }
+                )
                 .clip(RoundedCornerShape(18.dp))
                 .background(Color(0xFF16161B)),
             contentAlignment = Alignment.Center,
@@ -1293,6 +1460,125 @@ private fun pushMockAirplane() {
             autoDismissMs = 3_500L,
         )
     )
+}
+
+private fun pushMockNavigation() {
+    IslandStateRepository.pushActivity(
+        IslandActivity(
+            id = "mock:nav",
+            type = ActivityType.NAVIGATION,
+            title = "Turn right in 250 m",
+            subtitle = "MG Road · Keep middle lane",
+            statusTag = "turn_right",
+            navDistance = "250 m",
+            navEta = "12 min · 4.2 km",
+            packageName = "com.google.android.apps.maps",
+        )
+    )
+}
+
+private fun pushMockAlert(calibration: CalibrationSettings) {
+    IslandStateRepository.pushActivity(
+        IslandActivity(
+            id = "mock:alert",
+            type = ActivityType.ALERT,
+            title = "Rohan",
+            subtitle = "Reaching metro gate in 5 mins!",
+            packageName = "com.whatsapp",
+            autoDismissMs = calibration.notificationAutoDismissSeconds.coerceIn(3, 15) * 1_000L,
+        ),
+        autoExpand = calibration.autoExpandNotifications,
+    )
+}
+
+@Composable
+private fun OptionSelectorRow(
+    title: String,
+    options: List<Pair<String, String>>,
+    selectedKey: String,
+    onSelect: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            color = IslandTokens.InkPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            options.forEach { (key, label) ->
+                val selected = key == selectedKey
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (selected) IslandTokens.Lagoon.copy(alpha = 0.20f)
+                            else IslandTokens.SurfaceElevated
+                        )
+                        .border(
+                            1.dp,
+                            if (selected) IslandTokens.Lagoon.copy(alpha = 0.65f)
+                            else IslandTokens.FrostedBorder,
+                            RoundedCornerShape(10.dp),
+                        )
+                        .clickable { onSelect(key) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        color = if (selected) IslandTokens.Lagoon else IslandTokens.InkSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = IslandTokens.InkPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = subtitle,
+                color = IslandTokens.InkSecondary,
+                fontSize = 12.sp,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.Black,
+                checkedTrackColor = IslandTokens.Lagoon,
+                uncheckedTrackColor = IslandTokens.SurfaceElevated,
+            ),
+        )
+    }
 }
 
 // --- Permission Checks & System Intents ---

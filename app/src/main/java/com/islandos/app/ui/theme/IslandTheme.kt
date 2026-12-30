@@ -53,6 +53,7 @@ object IslandTokens {
         ActivityType.VOLUME -> Blue
         ActivityType.FLASHLIGHT -> Yellow
         ActivityType.CONNECTIVITY -> Orange
+        ActivityType.NAVIGATION -> Blue
         ActivityType.MEDIA -> Pink
         ActivityType.DELIVERY -> Lagoon
         ActivityType.ALERT -> Sky
@@ -75,8 +76,18 @@ object IslandTokens {
             "online" -> Green
             else -> Orange
         }
+        ActivityType.NAVIGATION -> if (activity.statusTag == "arrive") Green else Blue
         ActivityType.VOLUME -> if (activity.statusTag == "muted") Red else Blue
         else -> accentFor(activity.type)
+    }
+
+    fun accentFor(
+        activity: com.islandos.app.model.IslandActivity,
+        mode: com.islandos.app.model.ExpandAccentMode,
+    ): Color = when (mode) {
+        com.islandos.app.model.ExpandAccentMode.DYNAMIC -> accentFor(activity)
+        com.islandos.app.model.ExpandAccentMode.LAGOON -> Lagoon
+        com.islandos.app.model.ExpandAccentMode.MONOCHROME -> InkPrimary
     }
 }
 

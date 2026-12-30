@@ -39,15 +39,16 @@ object IslandStateRepository {
     )
 
     private fun priorityOf(type: ActivityType): Int = when (type) {
-        ActivityType.CALL -> 10
-        ActivityType.OTP -> 9
-        ActivityType.RINGER -> 8
-        ActivityType.VOLUME -> 8
-        ActivityType.AUDIO_DEVICE -> 7
-        ActivityType.BATTERY -> 7
-        ActivityType.CONNECTIVITY -> 6
-        ActivityType.TIMER -> 5
-        ActivityType.RECORDING -> 4
+        ActivityType.CALL -> 11
+        ActivityType.OTP -> 10
+        ActivityType.RINGER -> 9
+        ActivityType.VOLUME -> 9
+        ActivityType.AUDIO_DEVICE -> 8
+        ActivityType.BATTERY -> 8
+        ActivityType.CONNECTIVITY -> 7
+        ActivityType.TIMER -> 6
+        ActivityType.RECORDING -> 5
+        ActivityType.NAVIGATION -> 4
         ActivityType.FLASHLIGHT -> 3
         ActivityType.MEDIA -> 2
         ActivityType.DELIVERY -> 1

@@ -13,7 +13,6 @@ import android.os.Handler
 import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import androidx.core.app.NotificationCompat
 import com.islandos.app.data.CalibrationStore
 import com.islandos.app.data.IslandStateRepository
 import com.islandos.app.model.ActivityType
@@ -30,8 +29,8 @@ import kotlin.math.min
 
 /**
  * Listens to active system media sessions and high-signal notifications (calls, OTP codes,
- * timers, deliveries/downloads/navigation, recordings, alerts) and feeds them into
- * [IslandStateRepository].
+ * turn-by-turn navigation, timers, deliveries/downloads, recordings, alerts) and feeds them
+ * into [IslandStateRepository].
  */
 class IslandNotificationListener : NotificationListenerService(),
     IslandActionBridge.MediaControlDelegate {
@@ -44,6 +43,15 @@ class IslandNotificationListener : NotificationListenerService(),
 
     @Volatile
     private var otpEnabled: Boolean = true
+
+    @Volatile
+    private var navigationEnabled: Boolean = true
+
+    @Volatile
+    private var notifAutoDismissMs: Long = 6_000L
+
+    @Volatile
+    private var autoExpandNotifications: Boolean = false
 
     private val componentName by lazy {
         ComponentName(this, IslandNotificationListener::class.java)
@@ -92,8 +100,14 @@ class IslandNotificationListener : NotificationListenerService(),
             scope.launch {
                 CalibrationStore(applicationContext).settings.collect { settings ->
                     otpEnabled = settings.eventOtp
+                    navigationEnabled = settings.eventNavigation
+                    notifAutoDismissMs = settings.notificationAutoDismissSeconds.coerceIn(3, 15) * 1_000L
+                    autoExpandNotifications = settings.autoExpandNotifications
                     if (!settings.eventOtp) {
                         IslandStateRepository.removeByType(ActivityType.OTP)
+                    }
+                    if (!settings.eventNavigation) {
+                        IslandStateRepository.removeByType(ActivityType.NAVIGATION)
                     }
                 }
             }
@@ -309,8 +323,12 @@ class IslandNotificationListener : NotificationListenerService(),
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
         if (title.isBlank() && text.isBlank()) return
 
-        val category = notification.category
-        val isCall = category == Notification.CATEGORY_CALL || isCallStyle(notification)
+        val categorySafe = notification.category
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
+        val isNav = navigationEnabled && isNavigationNotification(pkg, title, text, subText, bigText, categorySafe)
+
+        val isCall = categorySafe == Notification.CATEGORY_CALL || isCallStyle(notification)
         val hasChronometer = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
         val isCountDown = extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false)
         val progressMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
@@ -321,7 +339,7 @@ class IslandNotificationListener : NotificationListenerService(),
         val rankingPriority = notification.priority
 
         // Filter low-priority / background noise so the island remains high-signal.
-        val isHighSignalSpecial = isCall || hasChronometer || (progressMax > 0 && !isIndeterminate)
+        val isHighSignalSpecial = isCall || isNav || hasChronometer || (progressMax > 0 && !isIndeterminate)
         if (!isHighSignalSpecial && rankingPriority <= Notification.PRIORITY_LOW) {
             return
         }
@@ -350,6 +368,23 @@ class IslandNotificationListener : NotificationListenerService(),
                 )
             }
 
+            isNav -> {
+                val parsed = parseNavigation(title, text, subText, bigText)
+                IslandStateRepository.pushActivity(
+                    IslandActivity(
+                        id = activityId,
+                        type = ActivityType.NAVIGATION,
+                        title = parsed.instruction,
+                        subtitle = parsed.streetOrDetail,
+                        statusTag = parsed.maneuverTag,
+                        navDistance = parsed.shortDistance,
+                        navEta = parsed.etaSummary,
+                        packageName = pkg,
+                        notificationKey = sbn.key,
+                    )
+                )
+            }
+
             isRecordingNotification(pkg, title, text, isOngoing) -> {
                 IslandStateRepository.pushActivity(
                     IslandActivity(
@@ -365,7 +400,7 @@ class IslandNotificationListener : NotificationListenerService(),
                 )
             }
 
-            hasChronometer && (isOngoing || category == Notification.CATEGORY_ALARM || isTimerText(title, text)) -> {
+            hasChronometer && (isOngoing || categorySafe == Notification.CATEGORY_ALARM || isTimerText(title, text)) -> {
                 val whenTime = notification.`when`.takeIf { it > 0L } ?: System.currentTimeMillis()
                 IslandStateRepository.pushActivity(
                     IslandActivity(
@@ -384,7 +419,7 @@ class IslandNotificationListener : NotificationListenerService(),
 
             progressMax > 0 && !isIndeterminate -> {
                 val ratio = (progressValue.toFloat() / progressMax.toFloat()).coerceIn(0f, 1f)
-                val isDelivery = isDeliveryOrNavNotification(pkg, title, text)
+                val isDelivery = isDeliveryNotification(pkg, title, text)
                 val isDownload = isDownloadNotification(pkg, title, text)
                 IslandStateRepository.pushActivity(
                     IslandActivity(
@@ -405,7 +440,7 @@ class IslandNotificationListener : NotificationListenerService(),
                 )
             }
 
-            isDeliveryOrNavNotification(pkg, title, text) && isOngoing -> {
+            isDeliveryNotification(pkg, title, text) && isOngoing -> {
                 IslandStateRepository.pushActivity(
                     IslandActivity(
                         id = activityId,
@@ -437,11 +472,11 @@ class IslandNotificationListener : NotificationListenerService(),
             }
 
             !isOngoing && (
-                category == Notification.CATEGORY_MESSAGE ||
+                categorySafe == Notification.CATEGORY_MESSAGE ||
                     (rankingPriority >= Notification.PRIORITY_HIGH &&
-                        (category == Notification.CATEGORY_ALARM ||
-                            category == Notification.CATEGORY_EVENT ||
-                            category == Notification.CATEGORY_ERROR))
+                        (categorySafe == Notification.CATEGORY_ALARM ||
+                            categorySafe == Notification.CATEGORY_EVENT ||
+                            categorySafe == Notification.CATEGORY_ERROR))
                 ) -> {
                 IslandStateRepository.pushActivity(
                     IslandActivity(
@@ -451,8 +486,9 @@ class IslandNotificationListener : NotificationListenerService(),
                         subtitle = text,
                         packageName = pkg,
                         notificationKey = sbn.key,
-                        autoDismissMs = 6_000L,
-                    )
+                        autoDismissMs = notifAutoDismissMs,
+                    ),
+                    autoExpand = autoExpandNotifications,
                 )
             }
         }
@@ -520,7 +556,98 @@ class IslandNotificationListener : NotificationListenerService(),
             pkg.contains("providers.downloads")
     }
 
-    private fun isDeliveryOrNavNotification(pkg: String, title: String, text: String): Boolean {
+    private data class ParsedNavigation(
+        val instruction: String,
+        val streetOrDetail: String,
+        val maneuverTag: String,
+        val shortDistance: String?,
+        val etaSummary: String?,
+    )
+
+    private fun isNavigationNotification(
+        pkg: String,
+        title: String,
+        text: String,
+        subText: String,
+        bigText: String,
+        category: String?,
+    ): Boolean {
+        val pkgLower = pkg.lowercase()
+        val combined = "$title $text $subText $bigText".lowercase()
+        val isNavPkg = pkgLower.contains("apps.maps") ||
+            pkgLower.contains("waze") ||
+            pkgLower.contains("mappls") ||
+            pkgLower.contains("mapmyindia") ||
+            pkgLower.contains("here.app.maps") ||
+            pkgLower.contains("sygic") ||
+            pkgLower.contains("osmand")
+        val isNavCategory = category == Notification.CATEGORY_NAVIGATION
+        val hasTurnHint = combined.contains("turn left") ||
+            combined.contains("turn right") ||
+            combined.contains("u-turn") ||
+            combined.contains("roundabout") ||
+            combined.contains("head north") ||
+            combined.contains("head south") ||
+            combined.contains("head east") ||
+            combined.contains("head west") ||
+            combined.contains("keep left") ||
+            combined.contains("keep right") ||
+            combined.contains("merge onto") ||
+            combined.contains("exit ") ||
+            combined.contains("continue onto") ||
+            combined.contains("your destination")
+        return isNavCategory || (isNavPkg && (hasTurnHint || combined.contains("min") || combined.contains("km")))
+    }
+
+    private fun parseNavigation(
+        title: String,
+        text: String,
+        subText: String,
+        bigText: String,
+    ): ParsedNavigation {
+        val combined = listOf(title, text, subText, bigText).filter { it.isNotBlank() }.joinToString(" · ")
+        val lower = combined.lowercase()
+
+        val maneuverTag = when {
+            lower.contains("u-turn") || lower.contains("u turn") -> "uturn"
+            lower.contains("roundabout") || lower.contains("traffic circle") -> "roundabout"
+            lower.contains("arrive") || lower.contains("destination") -> "arrive"
+            lower.contains("slight left") || lower.contains("keep left") -> "slight_left"
+            lower.contains("slight right") || lower.contains("keep right") -> "slight_right"
+            lower.contains("turn left") || lower.contains("left onto") -> "turn_left"
+            lower.contains("turn right") || lower.contains("right onto") -> "turn_right"
+            lower.contains("merge") -> "merge"
+            lower.contains("exit") -> "exit"
+            else -> "straight"
+        }
+
+        val distanceMatch = NAV_DISTANCE_REGEX.find(combined)?.value?.trim()
+        val etaMatch = NAV_ETA_REGEX.find(combined)?.value?.trim()
+
+        val instruction = title.ifBlank { text.ifBlank { "Navigating" } }
+        val detail = when {
+            text.isNotBlank() && text != instruction -> text
+            bigText.isNotBlank() && bigText != instruction -> bigText
+            subText.isNotBlank() -> subText
+            else -> etaMatch ?: "Live directions"
+        }
+        val etaSummary = when {
+            subText.isNotBlank() && (subText.contains("min", ignoreCase = true) || subText.contains("km", ignoreCase = true)) -> subText
+            etaMatch != null && distanceMatch != null -> "$etaMatch · $distanceMatch"
+            etaMatch != null -> etaMatch
+            else -> distanceMatch
+        }
+
+        return ParsedNavigation(
+            instruction = instruction,
+            streetOrDetail = detail,
+            maneuverTag = maneuverTag,
+            shortDistance = distanceMatch ?: etaMatch,
+            etaSummary = etaSummary,
+        )
+    }
+
+    private fun isDeliveryNotification(pkg: String, title: String, text: String): Boolean {
         val combined = "$pkg $title $text".lowercase()
         return combined.contains("delivery") ||
             combined.contains("arriving") ||
@@ -533,12 +660,7 @@ class IslandNotificationListener : NotificationListenerService(),
             combined.contains("blinkit") ||
             combined.contains("zepto") ||
             combined.contains("doordash") ||
-            combined.contains("amazon") ||
-            combined.contains("maps") ||
-            combined.contains("waze") ||
-            combined.contains("min away") ||
-            combined.contains("turn left") ||
-            combined.contains("turn right")
+            combined.contains("amazon")
     }
 
     private fun scaleBitmapDown(source: Bitmap, maxDimension: Int): Bitmap {
@@ -565,6 +687,8 @@ class IslandNotificationListener : NotificationListenerService(),
             "pin is",
         )
         private val OTP_CODE_REGEX = Regex("\\b\\d{4,8}\\b")
+        private val NAV_DISTANCE_REGEX = Regex("\\b\\d+(?:\\.\\d+)?\\s?(?:m|km|mi|ft)\\b", RegexOption.IGNORE_CASE)
+        private val NAV_ETA_REGEX = Regex("\\b\\d+\\s?(?:hr|h)?\\s?\\d*\\s?min\\b", RegexOption.IGNORE_CASE)
 
         private val _isConnected = MutableStateFlow(false)
         val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()

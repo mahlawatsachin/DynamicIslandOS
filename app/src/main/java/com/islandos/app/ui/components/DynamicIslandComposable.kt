@@ -98,8 +98,12 @@ object IslandDimensions {
         ActivityType.VOLUME -> 100.dp
         ActivityType.FLASHLIGHT -> 98.dp
         ActivityType.CONNECTIVITY -> 94.dp
+        ActivityType.NAVIGATION -> 116.dp
         ActivityType.ALERT -> 104.dp
     }
+
+    fun expandedHeightFor(type: ActivityType, calibration: CalibrationSettings): Dp =
+        (expandedHeightFor(type) + calibration.expandedHeightOffsetDp.dp).coerceAtLeast(80.dp)
 }
 
 /**
@@ -136,19 +140,19 @@ fun DynamicIslandComposable(
         is IslandState.Idle -> if (calibration.showIdleCutout) idleWidth else 0.dp
         is IslandState.Compact -> maxOf(idleWidth + 82.dp, IslandDimensions.CompactDefaultWidth)
         is IslandState.Split -> maxOf(idleWidth + 48.dp, IslandDimensions.SplitPrimaryWidth)
-        is IslandState.Expanded -> IslandDimensions.ExpandedWidth
+        is IslandState.Expanded -> calibration.expandedWidthDp.coerceIn(280, 390).dp
     }
 
     val targetHeight = when (state) {
         is IslandState.Idle -> if (calibration.showIdleCutout) baseHeight else 0.dp
         is IslandState.Compact -> baseHeight.coerceAtLeast(36.dp)
         is IslandState.Split -> baseHeight.coerceAtLeast(36.dp)
-        is IslandState.Expanded -> IslandDimensions.expandedHeightFor(state.activity.type)
+        is IslandState.Expanded -> IslandDimensions.expandedHeightFor(state.activity.type, calibration)
     }
 
-    // Smoothly transition corner radius between 50% pill (height/2) and 28.dp in Expanded.
+    // Smoothly transition corner radius between 50% pill (height/2) and user-configured Expanded radius.
     val targetCornerRadius = when (state) {
-        is IslandState.Expanded -> IslandDimensions.ExpandedCornerRadius
+        is IslandState.Expanded -> calibration.expandedCornerRadiusDp.coerceIn(16, 36).dp
         else -> targetHeight / 2f
     }
 
@@ -185,14 +189,24 @@ fun DynamicIslandComposable(
     val safeBubbleGap = bubbleGap.coerceAtLeast(0.dp)
 
     val pillShape = RoundedCornerShape(safeCorner)
-    val borderAlpha = if (state is IslandState.Idle && !calibration.showIdleCutout) 0f else 0.12f
+    val bgAlpha = if (state is IslandState.Expanded) {
+        (calibration.expandedBgOpacityPercent.coerceIn(75, 100) / 100f)
+    } else {
+        1f
+    }
+    val borderAlpha = if (state is IslandState.Idle && !calibration.showIdleCutout) {
+        0f
+    } else {
+        (calibration.borderOpacityPercent.coerceIn(0, 40) / 100f)
+    }
     val borderColor = Color.White.copy(alpha = borderAlpha)
     val elevation = if (state is IslandState.Expanded) 18.dp else 4.dp
 
     var cumulativeDragY by remember { mutableFloatStateOf(0f) }
 
     Row(
-        modifier = modifier.pointerInput(state) {
+        modifier = modifier.pointerInput(state, calibration.swipeUpToCollapse) {
+            if (!calibration.swipeUpToCollapse) return@pointerInput
             detectVerticalDragGestures(
                 onDragStart = { cumulativeDragY = 0f },
                 onVerticalDrag = { _, dragAmount ->
@@ -222,7 +236,7 @@ fun DynamicIslandComposable(
                     spotColor = Color.Black.copy(alpha = 0.7f),
                 )
                 .clip(pillShape)
-                .background(IslandTokens.OledBlack)
+                .background(IslandTokens.OledBlack.copy(alpha = bgAlpha))
                 .border(width = 1.dp, color = borderColor, shape = pillShape)
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -256,14 +270,19 @@ fun DynamicIslandComposable(
             ) { current ->
                 when (current) {
                     is IslandState.Idle -> IdleContent(showDot = calibration.showIdleCutout)
-                    is IslandState.Compact -> CompactContent(activity = current.activity)
+                    is IslandState.Compact -> CompactContent(
+                        activity = current.activity,
+                        calibration = calibration,
+                    )
                     is IslandState.Split -> CompactContent(
                         activity = current.primary,
+                        calibration = calibration,
                         isSplitPrimary = true,
                     )
                     is IslandState.Expanded -> ExpandedContent(
                         activity = current.activity,
                         secondary = current.secondary,
+                        calibration = calibration,
                         onPlayPause = { onPlayPause(current.activity) },
                         onSkipNext = { onSkipNext(current.activity) },
                         onSkipPrev = { onSkipPrev(current.activity) },
@@ -327,10 +346,11 @@ private fun IdleContent(showDot: Boolean) {
 @Composable
 private fun CompactContent(
     activity: IslandActivity,
+    calibration: CalibrationSettings,
     isSplitPrimary: Boolean = false,
 ) {
     val nowMs by rememberNowMs(intervalMs = if (activity.type == ActivityType.TIMER || activity.type == ActivityType.CALL || activity.type == ActivityType.RECORDING) 250L else 1_000L)
-    val accent = IslandTokens.accentFor(activity.type)
+    val accent = IslandTokens.accentFor(activity, calibration.expandAccentMode)
 
     Row(
         modifier = Modifier
@@ -567,6 +587,18 @@ private fun CompactContent(
                 }
             }
 
+            ActivityType.NAVIGATION -> {
+                val navLabel = activity.navDistance ?: activity.navEta ?: "NAV"
+                Text(
+                    text = if (isSplitPrimary) navLabel.take(6) else navLabel.take(10),
+                    color = accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
             ActivityType.ALERT -> {
                 if (!isSplitPrimary) {
                     Text(
@@ -661,6 +693,7 @@ private fun SecondarySplitBubble(
 private fun ExpandedContent(
     activity: IslandActivity,
     secondary: IslandActivity?,
+    calibration: CalibrationSettings,
     onPlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrev: () -> Unit,
@@ -672,6 +705,7 @@ private fun ExpandedContent(
     onCopyOtp: () -> Unit,
 ) {
     val nowMs by rememberNowMs(intervalMs = if (activity.type == ActivityType.TIMER || activity.type == ActivityType.CALL || activity.type == ActivityType.RECORDING) 250L else 1_000L)
+    val accentOverride = IslandTokens.accentFor(activity, calibration.expandAccentMode)
 
     Box(
         modifier = Modifier
@@ -708,6 +742,13 @@ private fun ExpandedContent(
                 onOpen = onOpenActivity,
             )
 
+            ActivityType.NAVIGATION -> ExpandedNavigationCard(
+                activity = activity,
+                accent = accentOverride,
+                onOpen = onOpenActivity,
+                onDismiss = onDismiss,
+            )
+
             ActivityType.RECORDING -> ExpandedRecordingCard(
                 activity = activity,
                 nowMs = nowMs,
@@ -736,18 +777,20 @@ private fun ExpandedContent(
             ActivityType.CONNECTIVITY -> ExpandedSystemEventCard(
                 activity = activity,
                 onDismiss = onDismiss,
+                accentOverride = accentOverride,
             )
 
             ActivityType.ALERT -> ExpandedAlertCard(
                 activity = activity,
                 onDismiss = onDismiss,
                 onOpen = onOpenActivity,
+                accentOverride = accentOverride,
             )
         }
 
         // Small chip indicator when a second activity is queued in the background
-        if (secondary != null && activity.type != ActivityType.CALL) {
-            val secAccent = IslandTokens.accentFor(secondary.type)
+        if (calibration.showSecondaryChip && secondary != null && activity.type != ActivityType.CALL) {
+            val secAccent = IslandTokens.accentFor(secondary, calibration.expandAccentMode)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -758,7 +801,7 @@ private fun ExpandedContent(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = iconForActivity(secondary.type),
+                    imageVector = iconForActivity(secondary),
                     contentDescription = "Switch to ${secondary.title}",
                     tint = secAccent,
                     modifier = Modifier.size(12.dp),
@@ -1198,6 +1241,7 @@ private fun ExpandedAlertCard(
     activity: IslandActivity,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
+    accentOverride: Color? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxSize(),
@@ -1209,6 +1253,7 @@ private fun ExpandedAlertCard(
             size = 46.dp,
             cornerRadius = 14.dp,
             iconSize = 22.dp,
+            accentOverride = accentOverride,
             modifier = Modifier.clickable(onClick = onOpen),
         )
 
@@ -1457,8 +1502,9 @@ private fun ExpandedFlashlightCard(
 private fun ExpandedSystemEventCard(
     activity: IslandActivity,
     onDismiss: () -> Unit,
+    accentOverride: Color? = null,
 ) {
-    val accent = IslandTokens.accentFor(activity)
+    val accent = accentOverride ?: IslandTokens.accentFor(activity)
     Row(
         modifier = Modifier.fillMaxSize(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1469,6 +1515,7 @@ private fun ExpandedSystemEventCard(
             size = 46.dp,
             cornerRadius = 23.dp,
             iconSize = 22.dp,
+            accentOverride = accentOverride,
         )
 
         Column(
@@ -1510,6 +1557,105 @@ private fun ExpandedSystemEventCard(
             size = 34.dp,
             onClick = onDismiss,
         )
+    }
+}
+
+@Composable
+private fun ExpandedNavigationCard(
+    activity: IslandActivity,
+    accent: Color,
+    onOpen: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(onClick = onOpen),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = 24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(accent.copy(alpha = 0.22f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = iconForActivity(activity),
+                    contentDescription = activity.statusTag ?: "Navigation",
+                    tint = accent,
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = activity.title,
+                    color = IslandTokens.InkPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (activity.subtitle.isNotBlank()) {
+                    Text(
+                        text = activity.subtitle,
+                        color = IslandTokens.InkSecondary,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            RoundActionButton(
+                icon = Icons.Rounded.Close,
+                contentDescription = "Dismiss navigation",
+                background = IslandTokens.Fill,
+                iconTint = IslandTokens.InkSecondary,
+                size = 34.dp,
+                onClick = onDismiss,
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val etaBadge = activity.navEta ?: activity.navDistance ?: "Live route"
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.16f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = etaBadge,
+                    color = accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+
+            Text(
+                text = "Tap to open Maps",
+                color = IslandTokens.InkTertiary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
     }
 }
 
