@@ -20,7 +20,7 @@ private val Context.calibrationDataStore: DataStore<Preferences> by preferencesD
 
 /**
  * DataStore Preferences repository persisting camera cutout calibration offsets,
- * pill dimensions, and overlay enabled state.
+ * pill dimensions, overlay enabled state, and Android event toggles.
  */
 class CalibrationStore(private val context: Context) {
 
@@ -31,6 +31,13 @@ class CalibrationStore(private val context: Context) {
         val PILL_HEIGHT_DP = intPreferencesKey("pill_height_dp")
         val IS_ENABLED = booleanPreferencesKey("is_enabled")
         val SHOW_IDLE_CUTOUT = booleanPreferencesKey("show_idle_cutout")
+        val EVENT_BATTERY = booleanPreferencesKey("event_battery")
+        val EVENT_AUDIO_DEVICES = booleanPreferencesKey("event_audio_devices")
+        val EVENT_RINGER_MODE = booleanPreferencesKey("event_ringer_mode")
+        val EVENT_FLASHLIGHT = booleanPreferencesKey("event_flashlight")
+        val EVENT_CONNECTIVITY = booleanPreferencesKey("event_connectivity")
+        val EVENT_VOLUME = booleanPreferencesKey("event_volume")
+        val EVENT_OTP = booleanPreferencesKey("event_otp")
     }
 
     val settings: Flow<CalibrationSettings> = context.calibrationDataStore.data
@@ -42,13 +49,21 @@ class CalibrationStore(private val context: Context) {
             }
         }
         .map { prefs ->
+            val d = CalibrationSettings.DEFAULT
             CalibrationSettings(
-                offsetX = prefs[Keys.OFFSET_X] ?: CalibrationSettings.DEFAULT.offsetX,
-                offsetY = prefs[Keys.OFFSET_Y] ?: CalibrationSettings.DEFAULT.offsetY,
-                pillWidthDp = prefs[Keys.PILL_WIDTH_DP] ?: CalibrationSettings.DEFAULT.pillWidthDp,
-                pillHeightDp = prefs[Keys.PILL_HEIGHT_DP] ?: CalibrationSettings.DEFAULT.pillHeightDp,
-                isEnabled = prefs[Keys.IS_ENABLED] ?: CalibrationSettings.DEFAULT.isEnabled,
-                showIdleCutout = prefs[Keys.SHOW_IDLE_CUTOUT] ?: CalibrationSettings.DEFAULT.showIdleCutout,
+                offsetX = prefs[Keys.OFFSET_X] ?: d.offsetX,
+                offsetY = prefs[Keys.OFFSET_Y] ?: d.offsetY,
+                pillWidthDp = prefs[Keys.PILL_WIDTH_DP] ?: d.pillWidthDp,
+                pillHeightDp = prefs[Keys.PILL_HEIGHT_DP] ?: d.pillHeightDp,
+                isEnabled = prefs[Keys.IS_ENABLED] ?: d.isEnabled,
+                showIdleCutout = prefs[Keys.SHOW_IDLE_CUTOUT] ?: d.showIdleCutout,
+                eventBattery = prefs[Keys.EVENT_BATTERY] ?: d.eventBattery,
+                eventAudioDevices = prefs[Keys.EVENT_AUDIO_DEVICES] ?: d.eventAudioDevices,
+                eventRingerMode = prefs[Keys.EVENT_RINGER_MODE] ?: d.eventRingerMode,
+                eventFlashlight = prefs[Keys.EVENT_FLASHLIGHT] ?: d.eventFlashlight,
+                eventConnectivity = prefs[Keys.EVENT_CONNECTIVITY] ?: d.eventConnectivity,
+                eventVolume = prefs[Keys.EVENT_VOLUME] ?: d.eventVolume,
+                eventOtp = prefs[Keys.EVENT_OTP] ?: d.eventOtp,
             )
         }
 
@@ -74,6 +89,34 @@ class CalibrationStore(private val context: Context) {
 
     suspend fun setShowIdleCutout(show: Boolean) {
         context.calibrationDataStore.edit { it[Keys.SHOW_IDLE_CUTOUT] = show }
+    }
+
+    suspend fun setEventBattery(enabled: Boolean) {
+        context.calibrationDataStore.edit { it[Keys.EVENT_BATTERY] = enabled }
+    }
+
+    suspend fun setEventAudioDevices(enabled: Boolean) {
+        context.calibrationDataStore.edit { it[Keys.EVENT_AUDIO_DEVICES] = enabled }
+    }
+
+    suspend fun setEventRingerMode(enabled: Boolean) {
+        context.calibrationDataStore.edit { it[Keys.EVENT_RINGER_MODE] = enabled }
+    }
+
+    suspend fun setEventFlashlight(enabled: Boolean) {
+        context.calibrationDataStore.edit { it[Keys.EVENT_FLASHLIGHT] = enabled }
+    }
+
+    suspend fun setEventConnectivity(enabled: Boolean) {
+        context.calibrationDataStore.edit { it[Keys.EVENT_CONNECTIVITY] = enabled }
+    }
+
+    suspend fun setEventVolume(enabled: Boolean) {
+        context.calibrationDataStore.edit { it[Keys.EVENT_VOLUME] = enabled }
+    }
+
+    suspend fun setEventOtp(enabled: Boolean) {
+        context.calibrationDataStore.edit { it[Keys.EVENT_OTP] = enabled }
     }
 
     suspend fun resetCalibration() {

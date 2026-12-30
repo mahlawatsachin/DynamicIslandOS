@@ -14,17 +14,24 @@ import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
+import com.islandos.app.data.CalibrationStore
 import com.islandos.app.data.IslandStateRepository
 import com.islandos.app.model.ActivityType
 import com.islandos.app.model.IslandActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlin.math.min
 
 /**
- * Listens to active system media sessions and high-signal notifications (calls, timers,
- * deliveries/progress, recordings, alerts) and feeds them into [IslandStateRepository].
+ * Listens to active system media sessions and high-signal notifications (calls, OTP codes,
+ * timers, deliveries/downloads/navigation, recordings, alerts) and feeds them into
+ * [IslandStateRepository].
  */
 class IslandNotificationListener : NotificationListenerService(),
     IslandActionBridge.MediaControlDelegate {
@@ -33,6 +40,10 @@ class IslandNotificationListener : NotificationListenerService(),
     private var activeMediaController: MediaController? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var isPositionTickerRunning = false
+    private var listenerScope: CoroutineScope? = null
+
+    @Volatile
+    private var otpEnabled: Boolean = true
 
     private val componentName by lazy {
         ComponentName(this, IslandNotificationListener::class.java)
@@ -76,6 +87,18 @@ class IslandNotificationListener : NotificationListenerService(),
         _isConnected.value = true
         IslandActionBridge.registerMediaDelegate(this)
 
+        listenerScope?.cancel()
+        listenerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scope ->
+            scope.launch {
+                CalibrationStore(applicationContext).settings.collect { settings ->
+                    otpEnabled = settings.eventOtp
+                    if (!settings.eventOtp) {
+                        IslandStateRepository.removeByType(ActivityType.OTP)
+                    }
+                }
+            }
+        }
+
         mediaSessionManager = getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
         try {
             mediaSessionManager?.addOnActiveSessionsChangedListener(sessionsListener, componentName)
@@ -93,6 +116,8 @@ class IslandNotificationListener : NotificationListenerService(),
     override fun onListenerDisconnected() {
         _isConnected.value = false
         IslandActionBridge.registerMediaDelegate(null)
+        listenerScope?.cancel()
+        listenerScope = null
         mainHandler.removeCallbacks(positionTicker)
         isPositionTickerRunning = false
         clearMediaController()
@@ -359,13 +384,20 @@ class IslandNotificationListener : NotificationListenerService(),
 
             progressMax > 0 && !isIndeterminate -> {
                 val ratio = (progressValue.toFloat() / progressMax.toFloat()).coerceIn(0f, 1f)
-                val isDelivery = isDeliveryNotification(pkg, title, text)
+                val isDelivery = isDeliveryOrNavNotification(pkg, title, text)
+                val isDownload = isDownloadNotification(pkg, title, text)
                 IslandStateRepository.pushActivity(
                     IslandActivity(
                         id = activityId,
-                        type = if (isDelivery) ActivityType.DELIVERY else ActivityType.ALERT,
-                        title = title.ifBlank { if (isDelivery) "Delivery" else "Progress" },
-                        subtitle = text,
+                        type = if (isDelivery || isDownload) ActivityType.DELIVERY else ActivityType.ALERT,
+                        title = title.ifBlank {
+                            when {
+                                isDownload -> "Downloading"
+                                isDelivery -> "Delivery"
+                                else -> "Progress"
+                            }
+                        },
+                        subtitle = text.ifBlank { "${(ratio * 100).toInt()}%" },
                         progress = ratio,
                         packageName = pkg,
                         notificationKey = sbn.key,
@@ -373,7 +405,7 @@ class IslandNotificationListener : NotificationListenerService(),
                 )
             }
 
-            isDeliveryNotification(pkg, title, text) && isOngoing -> {
+            isDeliveryOrNavNotification(pkg, title, text) && isOngoing -> {
                 IslandStateRepository.pushActivity(
                     IslandActivity(
                         id = activityId,
@@ -387,11 +419,30 @@ class IslandNotificationListener : NotificationListenerService(),
                 )
             }
 
-            !isOngoing && rankingPriority >= Notification.PRIORITY_HIGH &&
-                (category == Notification.CATEGORY_ALARM ||
-                    category == Notification.CATEGORY_EVENT ||
-                    category == Notification.CATEGORY_ERROR ||
-                    category == Notification.CATEGORY_MESSAGE) -> {
+            otpEnabled && !isOngoing && extractOtpCode(title, text) != null -> {
+                val code = extractOtpCode(title, text)!!
+                IslandStateRepository.pushActivity(
+                    IslandActivity(
+                        id = activityId,
+                        type = ActivityType.OTP,
+                        title = code,
+                        subtitle = title.ifBlank { "Verification code" },
+                        otpCode = code,
+                        packageName = pkg,
+                        notificationKey = sbn.key,
+                        autoDismissMs = 20_000L,
+                    ),
+                    autoExpand = true,
+                )
+            }
+
+            !isOngoing && (
+                category == Notification.CATEGORY_MESSAGE ||
+                    (rankingPriority >= Notification.PRIORITY_HIGH &&
+                        (category == Notification.CATEGORY_ALARM ||
+                            category == Notification.CATEGORY_EVENT ||
+                            category == Notification.CATEGORY_ERROR))
+                ) -> {
                 IslandStateRepository.pushActivity(
                     IslandActivity(
                         id = activityId,
@@ -400,6 +451,7 @@ class IslandNotificationListener : NotificationListenerService(),
                         subtitle = text,
                         packageName = pkg,
                         notificationKey = sbn.key,
+                        autoDismissMs = 6_000L,
                     )
                 )
             }
@@ -431,6 +483,14 @@ class IslandNotificationListener : NotificationListenerService(),
         return answer to decline
     }
 
+    private fun extractOtpCode(title: String, text: String): String? {
+        val combined = "$title $text"
+        val lower = combined.lowercase()
+        val hasOtpKeyword = OTP_KEYWORDS.any { lower.contains(it) }
+        if (!hasOtpKeyword) return null
+        return OTP_CODE_REGEX.find(combined)?.value
+    }
+
     private fun isRecordingNotification(
         pkg: String,
         title: String,
@@ -451,7 +511,16 @@ class IslandNotificationListener : NotificationListenerService(),
             combined.contains("stopwatch")
     }
 
-    private fun isDeliveryNotification(pkg: String, title: String, text: String): Boolean {
+    private fun isDownloadNotification(pkg: String, title: String, text: String): Boolean {
+        val combined = "$pkg $title $text".lowercase()
+        return combined.contains("download") ||
+            combined.contains("uploading") ||
+            combined.contains("quick share") ||
+            combined.contains("nearby share") ||
+            pkg.contains("providers.downloads")
+    }
+
+    private fun isDeliveryOrNavNotification(pkg: String, title: String, text: String): Boolean {
         val combined = "$pkg $title $text".lowercase()
         return combined.contains("delivery") ||
             combined.contains("arriving") ||
@@ -464,7 +533,12 @@ class IslandNotificationListener : NotificationListenerService(),
             combined.contains("blinkit") ||
             combined.contains("zepto") ||
             combined.contains("doordash") ||
-            combined.contains("amazon")
+            combined.contains("amazon") ||
+            combined.contains("maps") ||
+            combined.contains("waze") ||
+            combined.contains("min away") ||
+            combined.contains("turn left") ||
+            combined.contains("turn right")
     }
 
     private fun scaleBitmapDown(source: Bitmap, maxDimension: Int): Bitmap {
@@ -477,6 +551,21 @@ class IslandNotificationListener : NotificationListenerService(),
     }
 
     companion object {
+        private val OTP_KEYWORDS = listOf(
+            "otp",
+            "verification code",
+            "verify code",
+            "security code",
+            "one-time",
+            "one time password",
+            "passcode",
+            "login code",
+            "auth code",
+            "2fa",
+            "pin is",
+        )
+        private val OTP_CODE_REGEX = Regex("\\b\\d{4,8}\\b")
+
         private val _isConnected = MutableStateFlow(false)
         val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 

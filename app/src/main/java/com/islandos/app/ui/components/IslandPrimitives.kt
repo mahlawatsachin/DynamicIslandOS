@@ -19,12 +19,29 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AirplanemodeActive
+import androidx.compose.material.icons.rounded.BatteryAlert
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatteryFull
+import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.BluetoothDisabled
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -271,10 +288,46 @@ fun formatClockMs(ms: Long): String {
 fun iconForActivity(type: ActivityType): ImageVector = when (type) {
     ActivityType.CALL -> Icons.Rounded.Call
     ActivityType.TIMER -> Icons.Rounded.Timer
+    ActivityType.RECORDING -> Icons.Rounded.Mic
+    ActivityType.OTP -> Icons.Rounded.Key
+    ActivityType.BATTERY -> Icons.Rounded.BatteryChargingFull
+    ActivityType.AUDIO_DEVICE -> Icons.Rounded.Headphones
+    ActivityType.RINGER -> Icons.Rounded.NotificationsOff
+    ActivityType.VOLUME -> Icons.Rounded.VolumeUp
+    ActivityType.FLASHLIGHT -> Icons.Rounded.FlashlightOn
+    ActivityType.CONNECTIVITY -> Icons.Rounded.AirplanemodeActive
     ActivityType.MEDIA -> Icons.Rounded.MusicNote
     ActivityType.DELIVERY -> Icons.Rounded.LocalShipping
-    ActivityType.RECORDING -> Icons.Rounded.Mic
     ActivityType.ALERT -> Icons.Rounded.Notifications
+}
+
+fun iconForActivity(activity: IslandActivity): ImageVector = when (activity.type) {
+    ActivityType.BATTERY -> when (activity.statusTag) {
+        "low" -> Icons.Rounded.BatteryAlert
+        "full" -> Icons.Rounded.BatteryFull
+        "unplugged" -> Icons.Rounded.BatteryStd
+        else -> Icons.Rounded.BatteryChargingFull
+    }
+    ActivityType.AUDIO_DEVICE -> {
+        val isHeadphones = activity.title.contains("Headphone", ignoreCase = true)
+        when {
+            isHeadphones -> Icons.Rounded.Headphones
+            activity.statusTag == "disconnected" -> Icons.Rounded.BluetoothDisabled
+            else -> Icons.Rounded.Bluetooth
+        }
+    }
+    ActivityType.RINGER -> when (activity.statusTag) {
+        "silent" -> Icons.Rounded.NotificationsOff
+        "vibrate" -> Icons.Rounded.Vibration
+        else -> Icons.Rounded.NotificationsActive
+    }
+    ActivityType.VOLUME -> if (activity.statusTag == "muted") Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp
+    ActivityType.CONNECTIVITY -> when (activity.statusTag) {
+        "offline" -> Icons.Rounded.WifiOff
+        "online" -> Icons.Rounded.Wifi
+        else -> Icons.Rounded.AirplanemodeActive
+    }
+    else -> iconForActivity(activity.type)
 }
 
 /**
@@ -288,7 +341,7 @@ fun ActivityArtworkBadge(
     iconSize: Dp = size * 0.56f,
     modifier: Modifier = Modifier,
 ) {
-    val accent = IslandTokens.accentFor(activity.type)
+    val accent = IslandTokens.accentFor(activity)
     val shape = RoundedCornerShape(cornerRadius)
     val bitmap = activity.artwork
 
@@ -311,7 +364,7 @@ fun ActivityArtworkBadge(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = iconForActivity(activity.type),
+                imageVector = iconForActivity(activity),
                 contentDescription = activity.type.name,
                 tint = accent,
                 modifier = Modifier.size(iconSize),

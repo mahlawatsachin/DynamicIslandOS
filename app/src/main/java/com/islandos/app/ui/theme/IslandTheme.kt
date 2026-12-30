@@ -45,10 +45,38 @@ object IslandTokens {
     fun accentFor(type: ActivityType): Color = when (type) {
         ActivityType.CALL -> TalkGreen
         ActivityType.TIMER -> Orange
+        ActivityType.RECORDING -> Red
+        ActivityType.OTP -> Lagoon
+        ActivityType.BATTERY -> Green
+        ActivityType.AUDIO_DEVICE -> Sky
+        ActivityType.RINGER -> Red
+        ActivityType.VOLUME -> Blue
+        ActivityType.FLASHLIGHT -> Yellow
+        ActivityType.CONNECTIVITY -> Orange
         ActivityType.MEDIA -> Pink
         ActivityType.DELIVERY -> Lagoon
-        ActivityType.RECORDING -> Red
         ActivityType.ALERT -> Sky
+    }
+
+    fun accentFor(activity: com.islandos.app.model.IslandActivity): Color = when (activity.type) {
+        ActivityType.BATTERY -> when (activity.statusTag) {
+            "low" -> Red
+            "unplugged" -> InkSecondary
+            else -> Green
+        }
+        ActivityType.AUDIO_DEVICE -> if (activity.statusTag == "disconnected") InkSecondary else Sky
+        ActivityType.RINGER -> when (activity.statusTag) {
+            "silent" -> Red
+            "vibrate" -> Orange
+            else -> Green
+        }
+        ActivityType.CONNECTIVITY -> when (activity.statusTag) {
+            "offline" -> Red
+            "online" -> Green
+            else -> Orange
+        }
+        ActivityType.VOLUME -> if (activity.statusTag == "muted") Red else Blue
+        else -> accentFor(activity.type)
     }
 }
 

@@ -1,8 +1,11 @@
 package com.islandos.app.service
 
 import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import com.islandos.app.data.IslandStateRepository
 import com.islandos.app.model.ActivityType
 import com.islandos.app.model.IslandActivity
@@ -10,7 +13,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Decouples Compose UI actions from live Android services (`MediaController`
- * transport controls and notification `PendingIntent`s).
+ * transport controls, flashlight torch control, OTP clipboard copy, and notification
+ * `PendingIntent`s).
  */
 object IslandActionBridge {
 
@@ -20,8 +24,15 @@ object IslandActionBridge {
         fun skipPrev()
     }
 
+    interface FlashlightDelegate {
+        fun turnOffTorch()
+    }
+
     @Volatile
     private var mediaDelegate: MediaControlDelegate? = null
+
+    @Volatile
+    private var flashlightDelegate: FlashlightDelegate? = null
 
     private val answerIntents = ConcurrentHashMap<String, PendingIntent>()
     private val declineIntents = ConcurrentHashMap<String, PendingIntent>()
@@ -29,6 +40,10 @@ object IslandActionBridge {
 
     fun registerMediaDelegate(delegate: MediaControlDelegate?) {
         mediaDelegate = delegate
+    }
+
+    fun registerFlashlightDelegate(delegate: FlashlightDelegate?) {
+        flashlightDelegate = delegate
     }
 
     fun registerCallIntents(
@@ -89,13 +104,42 @@ object IslandActionBridge {
         clearActivityIntents(activity.id)
     }
 
-    fun onDismiss(activity: IslandActivity) {
-        if (activity.type == ActivityType.CALL) {
-            onDeclineCall(activity)
-            return
+    fun onCopyOtp(context: Context, activity: IslandActivity) {
+        val code = activity.otpCode ?: return
+        runCatching {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText("OTP", code))
+            Toast.makeText(context, "OTP $code copied", Toast.LENGTH_SHORT).show()
         }
         IslandStateRepository.removeActivity(activity.id)
         clearActivityIntents(activity.id)
+    }
+
+    fun onTurnOffFlashlight(activity: IslandActivity) {
+        val delegate = flashlightDelegate
+        if (delegate != null && !activity.id.startsWith("mock:")) {
+            delegate.turnOffTorch()
+        }
+        IslandStateRepository.removeActivity(activity.id)
+    }
+
+    fun onDismiss(activity: IslandActivity) {
+        when (activity.type) {
+            ActivityType.CALL -> {
+                onDeclineCall(activity)
+                return
+            }
+
+            ActivityType.FLASHLIGHT -> {
+                onTurnOffFlashlight(activity)
+                return
+            }
+
+            else -> {
+                IslandStateRepository.removeActivity(activity.id)
+                clearActivityIntents(activity.id)
+            }
+        }
     }
 
     fun onOpenSourceApp(context: Context, activity: IslandActivity) {

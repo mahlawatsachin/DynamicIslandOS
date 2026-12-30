@@ -3,20 +3,28 @@ package com.islandos.app.model
 import android.graphics.Bitmap
 
 /**
- * Supported live activity categories rendered by DynamicIslandOS.
+ * Supported live activity & system event categories rendered by DynamicIslandOS.
  * Priority ordering is defined in [com.islandos.app.data.IslandStateRepository].
  */
 enum class ActivityType {
     CALL,
     TIMER,
+    RECORDING,
+    OTP,
+    BATTERY,
+    AUDIO_DEVICE,
+    RINGER,
+    VOLUME,
+    FLASHLIGHT,
+    CONNECTIVITY,
     MEDIA,
     DELIVERY,
-    RECORDING,
     ALERT,
 }
 
 /**
- * Immutable snapshot describing a single live activity inside the Dynamic Island.
+ * Immutable snapshot describing a single live activity or transient Android event
+ * inside the Dynamic Island.
  */
 data class IslandActivity(
     val id: String,
@@ -36,6 +44,14 @@ data class IslandActivity(
     val notificationKey: String? = null,
     val answerLabel: String = "Answer",
     val declineLabel: String = "Decline",
+    val otpCode: String? = null,
+    val autoDismissMs: Long? = null,
+    /**
+     * Semantic status tag used by system event cards (e.g., `"charging"`, `"low"`, `"full"`,
+     * `"silent"`, `"vibrate"`, `"ring"`, `"airplane_on"`, `"airplane_off"`, `"offline"`,
+     * `"online"`, `"connected"`, `"disconnected"`).
+     */
+    val statusTag: String? = null,
 ) {
     /** Normalized progress clamped to 0..1 when available. */
     val clampedProgress: Float?
@@ -64,7 +80,7 @@ sealed interface IslandState {
 }
 
 /**
- * User-calibrated cutout geometry persisted in DataStore Preferences.
+ * User-calibrated cutout geometry and Android event toggles persisted in DataStore Preferences.
  */
 data class CalibrationSettings(
     val offsetX: Int = 0,
@@ -73,6 +89,13 @@ data class CalibrationSettings(
     val pillHeightDp: Int = 36,
     val isEnabled: Boolean = false,
     val showIdleCutout: Boolean = true,
+    val eventBattery: Boolean = true,
+    val eventAudioDevices: Boolean = true,
+    val eventRingerMode: Boolean = true,
+    val eventFlashlight: Boolean = true,
+    val eventConnectivity: Boolean = true,
+    val eventVolume: Boolean = false,
+    val eventOtp: Boolean = true,
 ) {
     companion object {
         val DEFAULT = CalibrationSettings()

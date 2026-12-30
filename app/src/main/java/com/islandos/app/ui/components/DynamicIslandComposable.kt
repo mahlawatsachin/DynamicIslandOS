@@ -35,8 +35,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
@@ -56,6 +58,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -88,6 +91,13 @@ object IslandDimensions {
         ActivityType.TIMER -> 112.dp
         ActivityType.DELIVERY -> 124.dp
         ActivityType.RECORDING -> 108.dp
+        ActivityType.OTP -> 112.dp
+        ActivityType.BATTERY -> 112.dp
+        ActivityType.AUDIO_DEVICE -> 96.dp
+        ActivityType.RINGER -> 92.dp
+        ActivityType.VOLUME -> 100.dp
+        ActivityType.FLASHLIGHT -> 98.dp
+        ActivityType.CONNECTIVITY -> 94.dp
         ActivityType.ALERT -> 104.dp
     }
 }
@@ -116,6 +126,7 @@ fun DynamicIslandComposable(
     onDismiss: (IslandActivity) -> Unit,
     onOpenActivity: (IslandActivity) -> Unit,
     modifier: Modifier = Modifier,
+    onCopyOtp: (IslandActivity) -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
     val baseHeight = calibration.pillHeightDp.dp
@@ -261,6 +272,7 @@ fun DynamicIslandComposable(
                         onDismiss = { onDismiss(current.activity) },
                         onOpenActivity = { onOpenActivity(current.activity) },
                         onSecondaryTap = onSecondaryTap,
+                        onCopyOtp = { onCopyOtp(current.activity) },
                     )
                 }
             }
@@ -457,6 +469,104 @@ private fun CompactContent(
                 )
             }
 
+            ActivityType.BATTERY -> {
+                val eventAccent = IslandTokens.accentFor(activity)
+                val progress = activity.clampedProgress ?: 0.5f
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (!isSplitPrimary) {
+                        Text(
+                            text = activity.title,
+                            color = eventAccent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                    IslandProgressRing(
+                        progress = progress,
+                        color = eventAccent,
+                        size = 18.dp,
+                        strokeWidth = 2.4.dp,
+                    )
+                }
+            }
+
+            ActivityType.OTP -> {
+                Text(
+                    text = if (isSplitPrimary) "OTP" else activity.title,
+                    color = IslandTokens.Lagoon,
+                    fontSize = 13.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
+
+            ActivityType.RINGER, ActivityType.FLASHLIGHT, ActivityType.CONNECTIVITY -> {
+                val eventAccent = IslandTokens.accentFor(activity)
+                val label = when (activity.type) {
+                    ActivityType.FLASHLIGHT -> "ON"
+                    else -> activity.title.take(10)
+                }
+                Text(
+                    text = label,
+                    color = eventAccent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            ActivityType.AUDIO_DEVICE -> {
+                val eventAccent = IslandTokens.accentFor(activity)
+                if (!isSplitPrimary) {
+                    Text(
+                        text = if (activity.statusTag == "disconnected") "Off" else activity.title.take(10),
+                        color = eventAccent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(eventAccent),
+                    )
+                }
+            }
+
+            ActivityType.VOLUME -> {
+                val eventAccent = IslandTokens.accentFor(activity)
+                val progress = activity.clampedProgress ?: 0f
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (!isSplitPrimary) {
+                        IslandLinearProgress(
+                            progress = progress,
+                            color = eventAccent,
+                            height = 4.dp,
+                            modifier = Modifier.width(38.dp),
+                        )
+                    }
+                    Text(
+                        text = activity.title,
+                        color = eventAccent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+
             ActivityType.ALERT -> {
                 if (!isSplitPrimary) {
                     Text(
@@ -559,6 +669,7 @@ private fun ExpandedContent(
     onDismiss: () -> Unit,
     onOpenActivity: () -> Unit,
     onSecondaryTap: () -> Unit,
+    onCopyOtp: () -> Unit,
 ) {
     val nowMs by rememberNowMs(intervalMs = if (activity.type == ActivityType.TIMER || activity.type == ActivityType.CALL || activity.type == ActivityType.RECORDING) 250L else 1_000L)
 
@@ -601,6 +712,30 @@ private fun ExpandedContent(
                 activity = activity,
                 nowMs = nowMs,
                 onStop = onDismiss,
+            )
+
+            ActivityType.OTP -> ExpandedOtpCard(
+                activity = activity,
+                onCopy = onCopyOtp,
+                onDismiss = onDismiss,
+            )
+
+            ActivityType.BATTERY -> ExpandedBatteryCard(
+                activity = activity,
+                onDismiss = onDismiss,
+            )
+
+            ActivityType.FLASHLIGHT -> ExpandedFlashlightCard(
+                activity = activity,
+                onTurnOff = onDismiss,
+            )
+
+            ActivityType.AUDIO_DEVICE,
+            ActivityType.RINGER,
+            ActivityType.VOLUME,
+            ActivityType.CONNECTIVITY -> ExpandedSystemEventCard(
+                activity = activity,
+                onDismiss = onDismiss,
             )
 
             ActivityType.ALERT -> ExpandedAlertCard(
@@ -1108,6 +1243,271 @@ private fun ExpandedAlertCard(
             background = IslandTokens.Fill,
             iconTint = IslandTokens.InkSecondary,
             size = 36.dp,
+            onClick = onDismiss,
+        )
+    }
+}
+
+@Composable
+private fun ExpandedOtpCard(
+    activity: IslandActivity,
+    onCopy: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxSize(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ActivityArtworkBadge(
+            activity = activity,
+            size = 46.dp,
+            cornerRadius = 14.dp,
+            iconSize = 22.dp,
+        )
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = activity.subtitle.ifBlank { "Verification code" },
+                color = IslandTokens.InkSecondary,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = activity.otpCode ?: activity.title,
+                color = IslandTokens.Lagoon,
+                fontSize = 26.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp,
+                maxLines = 1,
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(IslandTokens.Lagoon)
+                .clickable(onClick = onCopy)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ContentCopy,
+                contentDescription = "Copy OTP",
+                tint = Color.Black,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = "Copy",
+                color = Color.Black,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+
+        RoundActionButton(
+            icon = Icons.Rounded.Close,
+            contentDescription = "Dismiss OTP",
+            background = IslandTokens.Fill,
+            iconTint = IslandTokens.InkSecondary,
+            size = 34.dp,
+            onClick = onDismiss,
+        )
+    }
+}
+
+@Composable
+private fun ExpandedBatteryCard(
+    activity: IslandActivity,
+    onDismiss: () -> Unit,
+) {
+    val accent = IslandTokens.accentFor(activity)
+    val progress = activity.clampedProgress ?: 0.5f
+
+    Row(
+        modifier = Modifier.fillMaxSize(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        IslandProgressRing(
+            progress = progress,
+            color = accent,
+            size = 54.dp,
+            strokeWidth = 4.5.dp,
+        ) {
+            Icon(
+                imageVector = iconForActivity(activity),
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = activity.title,
+                    color = accent,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+                Text(
+                    text = activity.subtitle,
+                    color = IslandTokens.InkSecondary,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+            IslandLinearProgress(
+                progress = progress,
+                color = accent,
+                height = 5.dp,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        RoundActionButton(
+            icon = Icons.Rounded.Close,
+            contentDescription = "Dismiss battery",
+            background = IslandTokens.Fill,
+            iconTint = IslandTokens.InkSecondary,
+            size = 34.dp,
+            onClick = onDismiss,
+        )
+    }
+}
+
+@Composable
+private fun ExpandedFlashlightCard(
+    activity: IslandActivity,
+    onTurnOff: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxSize(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ActivityArtworkBadge(
+            activity = activity,
+            size = 46.dp,
+            cornerRadius = 23.dp,
+            iconSize = 22.dp,
+        )
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = activity.title,
+                color = IslandTokens.Yellow,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+            Text(
+                text = activity.subtitle.ifBlank { "Rear torch active" },
+                color = IslandTokens.InkSecondary,
+                fontSize = 13.sp,
+                maxLines = 1,
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(IslandTokens.Yellow)
+                .clickable(onClick = onTurnOff)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.PowerSettingsNew,
+                contentDescription = "Turn off flashlight",
+                tint = Color.Black,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = "Off",
+                color = Color.Black,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpandedSystemEventCard(
+    activity: IslandActivity,
+    onDismiss: () -> Unit,
+) {
+    val accent = IslandTokens.accentFor(activity)
+    Row(
+        modifier = Modifier.fillMaxSize(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ActivityArtworkBadge(
+            activity = activity,
+            size = 46.dp,
+            cornerRadius = 23.dp,
+            iconSize = 22.dp,
+        )
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(
+                text = activity.title,
+                color = IslandTokens.InkPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (activity.type == ActivityType.VOLUME && activity.clampedProgress != null) {
+                IslandLinearProgress(
+                    progress = activity.clampedProgress ?: 0f,
+                    color = accent,
+                    height = 5.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else if (activity.subtitle.isNotBlank()) {
+                Text(
+                    text = activity.subtitle,
+                    color = accent,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        RoundActionButton(
+            icon = Icons.Rounded.Close,
+            contentDescription = "Dismiss",
+            background = IslandTokens.Fill,
+            iconTint = IslandTokens.InkSecondary,
+            size = 34.dp,
             onClick = onDismiss,
         )
     }

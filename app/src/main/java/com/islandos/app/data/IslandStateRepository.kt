@@ -1,5 +1,7 @@
 package com.islandos.app.data
 
+import android.os.Handler
+import android.os.Looper
 import com.islandos.app.model.ActivityType
 import com.islandos.app.model.IslandActivity
 import com.islandos.app.model.IslandState
@@ -9,12 +11,14 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Singleton state repository managing active Dynamic Island activities,
- * strict priority ordering (`CALL > TIMER > RECORDING > MEDIA > DELIVERY > ALERT`),
- * and the 4-state presentation machine (`Idle`, `Compact`, `Split`, `Expanded`).
+ * priority ordering (`CALL > OTP > RINGER/VOLUME/AUDIO_DEVICE/BATTERY/CONNECTIVITY > TIMER > RECORDING > FLASHLIGHT > MEDIA > DELIVERY > ALERT`),
+ * automatic dismissal for transient Android system events, and the 4-state presentation machine.
  */
 object IslandStateRepository {
 
     private val lock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val autoDismissRunnables = HashMap<String, Runnable>()
 
     // Insertion order tracker used as deterministic tie-breaker.
     private var nextOrder: Long = 0L
@@ -35,17 +39,24 @@ object IslandStateRepository {
     )
 
     private fun priorityOf(type: ActivityType): Int = when (type) {
-        ActivityType.CALL -> 5
-        ActivityType.TIMER -> 4
-        ActivityType.RECORDING -> 3
+        ActivityType.CALL -> 10
+        ActivityType.OTP -> 9
+        ActivityType.RINGER -> 8
+        ActivityType.VOLUME -> 8
+        ActivityType.AUDIO_DEVICE -> 7
+        ActivityType.BATTERY -> 7
+        ActivityType.CONNECTIVITY -> 6
+        ActivityType.TIMER -> 5
+        ActivityType.RECORDING -> 4
+        ActivityType.FLASHLIGHT -> 3
         ActivityType.MEDIA -> 2
         ActivityType.DELIVERY -> 1
         ActivityType.ALERT -> 0
     }
 
     /**
-     * Inserts or updates an activity. If an activity with the same [IslandActivity.id]
-     * already exists, its insertion order is preserved so transitions stay steady.
+     * Inserts or updates an activity. If [IslandActivity.autoDismissMs] is set,
+     * the activity is automatically removed after that duration (resetting the timer on updates).
      */
     fun pushActivity(activity: IslandActivity, autoExpand: Boolean = false) {
         synchronized(lock) {
@@ -55,6 +66,7 @@ object IslandStateRepository {
             if (autoExpand) {
                 expandedActivityId = activity.id
             }
+            scheduleAutoDismissLocked(activity.id, activity.autoDismissMs)
             recomputeLocked()
         }
     }
@@ -64,6 +76,7 @@ object IslandStateRepository {
      */
     fun removeActivity(id: String) {
         synchronized(lock) {
+            cancelAutoDismissLocked(id)
             if (entries.remove(id) != null) {
                 if (expandedActivityId == id) expandedActivityId = null
                 if (pinnedPrimaryId == id) pinnedPrimaryId = null
@@ -82,6 +95,27 @@ object IslandStateRepository {
                 .map { it.activity.id }
             if (idsToRemove.isNotEmpty()) {
                 idsToRemove.forEach { id ->
+                    cancelAutoDismissLocked(id)
+                    entries.remove(id)
+                    if (expandedActivityId == id) expandedActivityId = null
+                    if (pinnedPrimaryId == id) pinnedPrimaryId = null
+                }
+                recomputeLocked()
+            }
+        }
+    }
+
+    /**
+     * Removes all activities matching a given [type].
+     */
+    fun removeByType(type: ActivityType) {
+        synchronized(lock) {
+            val idsToRemove = entries.values
+                .filter { it.activity.type == type }
+                .map { it.activity.id }
+            if (idsToRemove.isNotEmpty()) {
+                idsToRemove.forEach { id ->
+                    cancelAutoDismissLocked(id)
                     entries.remove(id)
                     if (expandedActivityId == id) expandedActivityId = null
                     if (pinnedPrimaryId == id) pinnedPrimaryId = null
@@ -101,6 +135,7 @@ object IslandStateRepository {
                 .map { it.activity.id }
             if (idsToRemove.isNotEmpty()) {
                 idsToRemove.forEach { id ->
+                    cancelAutoDismissLocked(id)
                     entries.remove(id)
                     if (expandedActivityId == id) expandedActivityId = null
                     if (pinnedPrimaryId == id) pinnedPrimaryId = null
@@ -122,6 +157,10 @@ object IslandStateRepository {
                 val target = activityId?.let { id -> sorted.firstOrNull { it.id == id } }
                     ?: sorted.first()
                 expandedActivityId = target.id
+                // Pause auto-dismiss while the user inspects an expanded card.
+                if (target.autoDismissMs != null) {
+                    scheduleAutoDismissLocked(target.id, maxOf(target.autoDismissMs, 10_000L))
+                }
             }
             recomputeLocked()
         }
@@ -153,6 +192,9 @@ object IslandStateRepository {
                 val target = activityId?.let { id -> sorted.firstOrNull { it.id == id } }
                     ?: sorted.first()
                 expandedActivityId = target.id
+                if (target.autoDismissMs != null) {
+                    scheduleAutoDismissLocked(target.id, maxOf(target.autoDismissMs, 10_000L))
+                }
             }
             recomputeLocked()
         }
@@ -178,6 +220,8 @@ object IslandStateRepository {
      */
     fun clearAll() {
         synchronized(lock) {
+            autoDismissRunnables.values.forEach { mainHandler.removeCallbacks(it) }
+            autoDismissRunnables.clear()
             entries.clear()
             expandedActivityId = null
             pinnedPrimaryId = null
@@ -211,6 +255,19 @@ object IslandStateRepository {
             )
             recomputeLocked()
         }
+    }
+
+    private fun scheduleAutoDismissLocked(id: String, delayMs: Long?) {
+        cancelAutoDismissLocked(id)
+        if (delayMs == null || delayMs <= 0L) return
+        val runnable = Runnable { removeActivity(id) }
+        autoDismissRunnables[id] = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
+    private fun cancelAutoDismissLocked(id: String) {
+        val existing = autoDismissRunnables.remove(id) ?: return
+        mainHandler.removeCallbacks(existing)
     }
 
     private fun sortedActivitiesLocked(): List<IslandActivity> {

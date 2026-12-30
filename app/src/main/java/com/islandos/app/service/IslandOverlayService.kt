@@ -63,11 +63,13 @@ class IslandOverlayService : LifecycleService() {
     private var latestCalibration: CalibrationSettings = CalibrationSettings.DEFAULT
     private var latestState: IslandState = IslandState.Idle
     private var shrinkJob: Job? = null
+    private lateinit var systemEventMonitor: SystemEventMonitor
 
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         calibrationStore = CalibrationStore(applicationContext)
+        systemEventMonitor = SystemEventMonitor(applicationContext)
         serviceLifecycleOwner = ServiceLifecycleOwner()
         serviceLifecycleOwner.onCreate()
 
@@ -86,9 +88,10 @@ class IslandOverlayService : LifecycleService() {
 
         attachOverlayView()
         serviceLifecycleOwner.onStart()
+        systemEventMonitor.start(latestCalibration)
         _isRunning.value = true
 
-        // Keep window bounds and cutout calibration synchronized in real time.
+        // Keep window bounds, cutout calibration, and event toggles synchronized in real time.
         lifecycleScope.launch {
             combine(
                 IslandStateRepository.state,
@@ -99,6 +102,7 @@ class IslandOverlayService : LifecycleService() {
                 val stateChanged = state != latestState
                 latestState = state
                 latestCalibration = calibration
+                systemEventMonitor.updateSettings(calibration)
                 applyWindowBounds(state = state, calibration = calibration, animateShrink = stateChanged)
             }
         }
@@ -124,6 +128,9 @@ class IslandOverlayService : LifecycleService() {
 
     override fun onDestroy() {
         shrinkJob?.cancel()
+        if (::systemEventMonitor.isInitialized) {
+            systemEventMonitor.stop()
+        }
         detachOverlayView()
         serviceLifecycleOwner.onStop()
         serviceLifecycleOwner.onDestroy()
@@ -250,6 +257,7 @@ class IslandOverlayService : LifecycleService() {
                             onDeclineCall = { IslandActionBridge.onDeclineCall(it) },
                             onDismiss = { IslandActionBridge.onDismiss(it) },
                             onOpenActivity = { IslandActionBridge.onOpenSourceApp(this@IslandOverlayService, it) },
+                            onCopyOtp = { IslandActionBridge.onCopyOtp(this@IslandOverlayService, it) },
                         )
                     }
                 }

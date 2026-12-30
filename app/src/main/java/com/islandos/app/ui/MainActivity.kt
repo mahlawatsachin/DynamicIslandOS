@@ -38,20 +38,26 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AirplanemodeActive
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ClearAll
+import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Splitscreen
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -135,6 +141,7 @@ private data class PermissionStatus(
     val notificationAccessGranted: Boolean = false,
     val batteryUnrestricted: Boolean = false,
     val postNotificationsGranted: Boolean = true,
+    val bluetoothConnectGranted: Boolean = true,
 )
 
 @Composable
@@ -156,6 +163,12 @@ private fun DashboardScreen(calibrationStore: CalibrationStore) {
     var permissions by remember { mutableStateOf(readPermissions(context)) }
 
     val postNotificationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        permissions = readPermissions(context)
+    }
+
+    val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
         permissions = readPermissions(context)
@@ -317,6 +330,106 @@ private fun DashboardScreen(calibrationStore: CalibrationStore) {
                         },
                     )
                 }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    !permissions.bluetoothConnectGranted
+                ) {
+                    CardDivider()
+                    PermissionRow(
+                        icon = Icons.Rounded.Bluetooth,
+                        title = "Bluetooth Device Names",
+                        subtitle = "Optional: shows earbud names when connected",
+                        granted = false,
+                        onClick = {
+                            bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                        },
+                    )
+                }
+            }
+        }
+
+        // Android System Events Toggles
+        item {
+            SectionTitle(title = "Android System Events")
+        }
+
+        item {
+            FrostedCard(contentPadding = 16.dp) {
+                EventToggleRow(
+                    icon = Icons.Rounded.BatteryChargingFull,
+                    accent = IslandTokens.Green,
+                    title = "Battery & Charging",
+                    subtitle = "Plug-in, fast charge, full 100%, and low battery",
+                    checked = calibration.eventBattery,
+                    onCheckedChange = { enabled ->
+                        scope.launch { calibrationStore.setEventBattery(enabled) }
+                    },
+                )
+                EventDivider()
+                EventToggleRow(
+                    icon = Icons.Rounded.Bluetooth,
+                    accent = IslandTokens.Sky,
+                    title = "Bluetooth & Headphones",
+                    subtitle = "Earbuds, speakers & wired headset connect",
+                    checked = calibration.eventAudioDevices,
+                    onCheckedChange = { enabled ->
+                        scope.launch { calibrationStore.setEventAudioDevices(enabled) }
+                    },
+                )
+                EventDivider()
+                EventToggleRow(
+                    icon = Icons.Rounded.NotificationsOff,
+                    accent = IslandTokens.Red,
+                    title = "Ringer Mode Pill",
+                    subtitle = "Silent, Vibrate, and Ring switch feedback",
+                    checked = calibration.eventRingerMode,
+                    onCheckedChange = { enabled ->
+                        scope.launch { calibrationStore.setEventRingerMode(enabled) }
+                    },
+                )
+                EventDivider()
+                EventToggleRow(
+                    icon = Icons.Rounded.FlashlightOn,
+                    accent = IslandTokens.Yellow,
+                    title = "Flashlight Indicator",
+                    subtitle = "Live torch pill with one-tap Off button",
+                    checked = calibration.eventFlashlight,
+                    onCheckedChange = { enabled ->
+                        scope.launch { calibrationStore.setEventFlashlight(enabled) }
+                    },
+                )
+                EventDivider()
+                EventToggleRow(
+                    icon = Icons.Rounded.AirplanemodeActive,
+                    accent = IslandTokens.Orange,
+                    title = "Airplane & Network",
+                    subtitle = "Airplane mode, No Internet & Back Online",
+                    checked = calibration.eventConnectivity,
+                    onCheckedChange = { enabled ->
+                        scope.launch { calibrationStore.setEventConnectivity(enabled) }
+                    },
+                )
+                EventDivider()
+                EventToggleRow(
+                    icon = Icons.Rounded.Key,
+                    accent = IslandTokens.Lagoon,
+                    title = "OTP Quick-Copy Pill",
+                    subtitle = "Detects verification codes with Copy button",
+                    checked = calibration.eventOtp,
+                    onCheckedChange = { enabled ->
+                        scope.launch { calibrationStore.setEventOtp(enabled) }
+                    },
+                )
+                EventDivider()
+                EventToggleRow(
+                    icon = Icons.Rounded.VolumeUp,
+                    accent = IslandTokens.Blue,
+                    title = "Volume Level Pill",
+                    subtitle = "Optional media volume bar inside the island",
+                    checked = calibration.eventVolume,
+                    onCheckedChange = { enabled ->
+                        scope.launch { calibrationStore.setEventVolume(enabled) }
+                    },
+                )
             }
         }
 
@@ -477,6 +590,63 @@ private fun DashboardScreen(calibrationStore: CalibrationStore) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         TestTriggerButton(
+                            label = "CHARGE",
+                            icon = Icons.Rounded.BatteryChargingFull,
+                            accent = IslandTokens.Green,
+                            modifier = Modifier.weight(1f),
+                            onClick = { pushMockBattery() },
+                        )
+                        TestTriggerButton(
+                            label = "BT AUDIO",
+                            icon = Icons.Rounded.Bluetooth,
+                            accent = IslandTokens.Sky,
+                            modifier = Modifier.weight(1f),
+                            onClick = { pushMockBluetooth() },
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TestTriggerButton(
+                            label = "SILENT",
+                            icon = Icons.Rounded.NotificationsOff,
+                            accent = IslandTokens.Red,
+                            modifier = Modifier.weight(1f),
+                            onClick = { pushMockRinger() },
+                        )
+                        TestTriggerButton(
+                            label = "TORCH",
+                            icon = Icons.Rounded.FlashlightOn,
+                            accent = IslandTokens.Yellow,
+                            modifier = Modifier.weight(1f),
+                            onClick = { pushMockFlashlight() },
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TestTriggerButton(
+                            label = "OTP",
+                            icon = Icons.Rounded.Key,
+                            accent = IslandTokens.Lagoon,
+                            modifier = Modifier.weight(1f),
+                            onClick = { pushMockOtp() },
+                        )
+                        TestTriggerButton(
+                            label = "AIRPLANE",
+                            icon = Icons.Rounded.AirplanemodeActive,
+                            accent = IslandTokens.Orange,
+                            modifier = Modifier.weight(1f),
+                            onClick = { pushMockAirplane() },
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TestTriggerButton(
                             label = "EXPAND / COLLAPSE",
                             icon = Icons.Rounded.OpenInFull,
                             accent = IslandTokens.Sky,
@@ -621,6 +791,7 @@ private fun LivePreviewCard(
 
         Spacer(modifier = Modifier.height(14.dp))
 
+        val previewContext = LocalContext.current
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -643,6 +814,7 @@ private fun LivePreviewCard(
                 onDeclineCall = { IslandActionBridge.onDeclineCall(it) },
                 onDismiss = { IslandActionBridge.onDismiss(it) },
                 onOpenActivity = onOpenActivity,
+                onCopyOtp = { IslandActionBridge.onCopyOtp(previewContext, it) },
             )
         }
 
@@ -970,10 +1142,157 @@ private fun pushMockRecording() {
     )
 }
 
+@Composable
+private fun EventToggleRow(
+    icon: ImageVector,
+    accent: Color,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(accent.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = IslandTokens.InkPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                color = IslandTokens.InkSecondary,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.Black,
+                checkedTrackColor = accent,
+                uncheckedTrackColor = IslandTokens.SurfaceElevated,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun EventDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(vertical = 6.dp),
+        thickness = 1.dp,
+        color = IslandTokens.FrostedBorder,
+    )
+}
+
 private fun pushMockSplit() {
     IslandStateRepository.clearAll()
     pushMockMedia()
     pushMockTimer()
+}
+
+private fun pushMockBattery() {
+    IslandStateRepository.pushActivity(
+        IslandActivity(
+            id = "mock:battery",
+            type = ActivityType.BATTERY,
+            title = "84%",
+            subtitle = "Fast / AC charging",
+            progress = 0.84f,
+            statusTag = "charging",
+            autoDismissMs = 5_000L,
+        )
+    )
+}
+
+private fun pushMockBluetooth() {
+    IslandStateRepository.pushActivity(
+        IslandActivity(
+            id = "mock:bt",
+            type = ActivityType.AUDIO_DEVICE,
+            title = "OnePlus Buds",
+            subtitle = "Connected",
+            statusTag = "connected",
+            autoDismissMs = 4_500L,
+        )
+    )
+}
+
+private fun pushMockRinger() {
+    IslandStateRepository.pushActivity(
+        IslandActivity(
+            id = "mock:ringer",
+            type = ActivityType.RINGER,
+            title = "Silent",
+            subtitle = "All sounds muted",
+            statusTag = "silent",
+            autoDismissMs = 3_200L,
+        )
+    )
+}
+
+private fun pushMockFlashlight() {
+    IslandStateRepository.pushActivity(
+        IslandActivity(
+            id = "mock:torch",
+            type = ActivityType.FLASHLIGHT,
+            title = "Flashlight On",
+            subtitle = "Tap Off to turn off",
+            statusTag = "on",
+        )
+    )
+}
+
+private fun pushMockOtp() {
+    IslandStateRepository.pushActivity(
+        IslandActivity(
+            id = "mock:otp",
+            type = ActivityType.OTP,
+            title = "482910",
+            subtitle = "Bank verification code",
+            otpCode = "482910",
+            autoDismissMs = 15_000L,
+        ),
+        autoExpand = true,
+    )
+}
+
+private fun pushMockAirplane() {
+    IslandStateRepository.pushActivity(
+        IslandActivity(
+            id = "mock:airplane",
+            type = ActivityType.CONNECTIVITY,
+            title = "Airplane On",
+            subtitle = "Radios disabled",
+            statusTag = "airplane_on",
+            autoDismissMs = 3_500L,
+        )
+    )
 }
 
 // --- Permission Checks & System Intents ---
@@ -995,11 +1314,22 @@ private fun readPermissions(context: Context): PermissionStatus {
     } else {
         true
     }
+    val btConnect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        runCatching {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.BLUETOOTH_CONNECT,
+            ) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+    } else {
+        true
+    }
     return PermissionStatus(
         overlayGranted = overlay,
         notificationAccessGranted = notifListener,
         batteryUnrestricted = battery,
         postNotificationsGranted = postNotif,
+        bluetoothConnectGranted = btConnect,
     )
 }
 
