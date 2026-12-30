@@ -167,7 +167,13 @@ fun DynamicIslandComposable(
         label = "island_bubble_gap",
     )
 
-    val pillShape = RoundedCornerShape(animatedCorner)
+    val safeWidth = animatedWidth.coerceAtLeast(0.dp)
+    val safeHeight = animatedHeight.coerceAtLeast(0.dp)
+    val safeCorner = animatedCorner.coerceAtLeast(0.dp)
+    val safeBubbleSize = bubbleSize.coerceAtLeast(0.dp)
+    val safeBubbleGap = bubbleGap.coerceAtLeast(0.dp)
+
+    val pillShape = RoundedCornerShape(safeCorner)
     val borderAlpha = if (state is IslandState.Idle && !calibration.showIdleCutout) 0f else 0.12f
     val borderColor = Color.White.copy(alpha = borderAlpha)
     val elevation = if (state is IslandState.Expanded) 18.dp else 4.dp
@@ -196,8 +202,8 @@ fun DynamicIslandComposable(
         // Primary Dynamic Island Container
         Box(
             modifier = Modifier
-                .width(animatedWidth)
-                .height(animatedHeight)
+                .width(safeWidth)
+                .height(safeHeight)
                 .shadow(
                     elevation = elevation,
                     shape = pillShape,
@@ -272,10 +278,10 @@ fun DynamicIslandComposable(
             val secondary = (state as? IslandState.Split)?.secondary
             if (secondary != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(modifier = Modifier.width(bubbleGap))
+                    Spacer(modifier = Modifier.width(safeBubbleGap))
                     SecondarySplitBubble(
                         activity = secondary,
-                        size = bubbleSize,
+                        size = safeBubbleSize,
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSecondaryTap()

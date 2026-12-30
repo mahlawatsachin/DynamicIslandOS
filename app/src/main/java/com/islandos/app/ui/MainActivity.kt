@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -75,8 +76,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,7 +87,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.islandos.app.DynamicIslandApp
 import com.islandos.app.data.CalibrationStore
 import com.islandos.app.data.IslandStateRepository
 import com.islandos.app.model.ActivityType
@@ -146,6 +151,8 @@ private fun DashboardScreen(calibrationStore: CalibrationStore) {
     val serviceRunning by IslandOverlayService.isRunning.collectAsStateWithLifecycle()
     val listenerConnected by IslandNotificationListener.isConnected.collectAsStateWithLifecycle()
 
+    val clipboardManager = LocalClipboardManager.current
+    var lastCrashLog by remember { mutableStateOf(DynamicIslandApp.readLastCrashLog(context)) }
     var permissions by remember { mutableStateOf(readPermissions(context)) }
 
     val postNotificationLauncher = rememberLauncherForActivityResult(
@@ -159,6 +166,7 @@ private fun DashboardScreen(calibrationStore: CalibrationStore) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 permissions = readPermissions(context)
+                lastCrashLog = DynamicIslandApp.readLastCrashLog(context)
                 if (permissions.notificationAccessGranted && !listenerConnected) {
                     IslandNotificationListener.requestRebind(context)
                 }
@@ -183,6 +191,50 @@ private fun DashboardScreen(calibrationStore: CalibrationStore) {
             )
         }
 
+        // Surface any previous uncaught crash log for effortless on-device debugging.
+        lastCrashLog?.let { logText ->
+            item {
+                FrostedCard(contentPadding = 14.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Last Crash Log",
+                            color = IslandTokens.Red,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = logText.take(1_200),
+                            color = IslandTokens.InkSecondary,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 12,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                onClick = {
+                                    clipboardManager.setText(AnnotatedString(logText))
+                                    Toast.makeText(context, "Crash log copied", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = ButtonDefaults.textButtonColors(contentColor = IslandTokens.Lagoon),
+                            ) {
+                                Text("Copy Log")
+                            }
+                            TextButton(
+                                onClick = {
+                                    DynamicIslandApp.clearLastCrashLog(context)
+                                    lastCrashLog = null
+                                },
+                                colors = ButtonDefaults.textButtonColors(contentColor = IslandTokens.InkSecondary),
+                            ) {
+                                Text("Dismiss")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Inline Live Preview (works even before overlay permission is granted)
         item {
             LivePreviewCard(
@@ -203,11 +255,19 @@ private fun DashboardScreen(calibrationStore: CalibrationStore) {
                             openOverlaySettings(context)
                         } else {
                             scope.launch { calibrationStore.setEnabled(true) }
-                            IslandOverlayService.start(context)
+                            runCatching {
+                                IslandOverlayService.start(context)
+                            }.onFailure { err ->
+                                Toast.makeText(
+                                    context,
+                                    "Could not start overlay: ${err.message}",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
                         }
                     } else {
                         scope.launch { calibrationStore.setEnabled(false) }
-                        IslandOverlayService.stop(context)
+                        runCatching { IslandOverlayService.stop(context) }
                     }
                 },
             )
@@ -919,15 +979,19 @@ private fun pushMockSplit() {
 // --- Permission Checks & System Intents ---
 
 private fun readPermissions(context: Context): PermissionStatus {
-    val overlay = Settings.canDrawOverlays(context)
-    val notifListener = isNotificationListenerEnabled(context)
-    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-    val battery = pm.isIgnoringBatteryOptimizations(context.packageName)
+    val overlay = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+    val notifListener = runCatching { isNotificationListenerEnabled(context) }.getOrDefault(false)
+    val battery = runCatching {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.isIgnoringBatteryOptimizations(context.packageName) ?: false
+    }.getOrDefault(false)
     val postNotif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.POST_NOTIFICATIONS,
-        ) == PackageManager.PERMISSION_GRANTED
+        runCatching {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
     } else {
         true
     }

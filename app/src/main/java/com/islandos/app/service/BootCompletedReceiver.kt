@@ -25,10 +25,12 @@ class BootCompletedReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val store = CalibrationStore(context.applicationContext)
-                val settings = store.settings.first()
-                if (settings.isEnabled && Settings.canDrawOverlays(context)) {
-                    IslandOverlayService.start(context.applicationContext)
+                runCatching {
+                    val store = CalibrationStore(context.applicationContext)
+                    val settings = store.settings.first()
+                    if (settings.isEnabled && Settings.canDrawOverlays(context)) {
+                        IslandOverlayService.start(context.applicationContext)
+                    }
                 }
             } finally {
                 pendingResult.finish()

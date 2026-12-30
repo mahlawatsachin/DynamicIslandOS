@@ -216,14 +216,17 @@ fun RecordingPulseDot(
  * Live ticking clock state returning epoch milliseconds every [intervalMs].
  */
 @Composable
-fun rememberNowMs(intervalMs: Long = 250L): State<Long> = produceState(
-    initialValue = System.currentTimeMillis(),
-    key1 = intervalMs,
-) {
-    while (true) {
-        value = System.currentTimeMillis()
-        delay(intervalMs)
+fun rememberNowMs(intervalMs: Long = 250L): State<Long> {
+    val nowState = remember(intervalMs) {
+        androidx.compose.runtime.mutableLongStateOf(System.currentTimeMillis())
     }
+    androidx.compose.runtime.LaunchedEffect(intervalMs) {
+        while (true) {
+            nowState.longValue = System.currentTimeMillis()
+            delay(intervalMs)
+        }
+    }
+    return nowState
 }
 
 /**

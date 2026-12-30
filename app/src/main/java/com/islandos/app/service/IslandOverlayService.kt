@@ -71,9 +71,14 @@ class IslandOverlayService : LifecycleService() {
         serviceLifecycleOwner = ServiceLifecycleOwner()
         serviceLifecycleOwner.onCreate()
 
-        startAsForeground()
+        if (!startAsForeground()) {
+            _isRunning.value = false
+            stopSelf()
+            return
+        }
 
-        if (!Settings.canDrawOverlays(this)) {
+        val canOverlay = runCatching { Settings.canDrawOverlays(this) }.getOrDefault(false)
+        if (!canOverlay) {
             _isRunning.value = false
             stopSelf()
             return
@@ -126,7 +131,7 @@ class IslandOverlayService : LifecycleService() {
         super.onDestroy()
     }
 
-    private fun startAsForeground() {
+    private fun startAsForeground(): Boolean = runCatching {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_ID,
@@ -153,7 +158,7 @@ class IslandOverlayService : LifecycleService() {
         )
 
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_island)
             .setContentTitle(getString(R.string.overlay_notification_title))
             .setContentText(getString(R.string.overlay_notification_text))
             .setContentIntent(contentIntent)
@@ -173,7 +178,8 @@ class IslandOverlayService : LifecycleService() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-    }
+        true
+    }.getOrDefault(false)
 
     @SuppressLint("ClickableViewAccessibility")
     private fun attachOverlayView() {
