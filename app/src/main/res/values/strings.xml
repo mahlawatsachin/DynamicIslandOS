@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DynamicIslandOS</string>
+    <string name="notification_listener_label">DynamicIslandOS Live Activities</string>
+    <string name="overlay_channel_name">Dynamic Island Service</string>
+    <string name="overlay_channel_description">Keeps the Dynamic Island overlay responsive across apps.</string>
+    <string name="overlay_notification_title">DynamicIslandOS Active</string>
+    <string name="overlay_notification_text">Rendering live activities around the camera cutout.</string>
+</resources>
