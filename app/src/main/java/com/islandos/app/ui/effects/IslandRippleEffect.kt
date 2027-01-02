@@ -52,13 +52,17 @@ fun IslandRippleOverlay(
     cornerRadius: Dp,
     dimFactor: Float,
     modifier: Modifier = Modifier,
+    onActiveChange: (Boolean) -> Unit = {},
 ) {
     val view = LocalView.current
     val progress = remember { Animatable(1f) }
     val activeKind = remember { mutableStateOf(RippleKind.NONE) }
 
     LaunchedEffect(trigger.id, rippleEnabled) {
-        if (!rippleEnabled || trigger.id == 0L || trigger.kind == RippleKind.NONE) return@LaunchedEffect
+        if (!rippleEnabled || trigger.id == 0L || trigger.kind == RippleKind.NONE) {
+            onActiveChange(false)
+            return@LaunchedEffect
+        }
         activeKind.value = trigger.kind
         val haptic = when (trigger.kind) {
             RippleKind.CHARGING, RippleKind.UPI_CREDIT, RippleKind.MINDSPACE_SAVED ->
@@ -76,16 +80,21 @@ fun IslandRippleOverlay(
             else -> HapticFeedbackConstants.CLOCK_TICK
         }
         runCatching { view.performHapticFeedback(haptic) }
+        onActiveChange(true)
         progress.snapTo(0f)
         val duration = when (rippleStyle) {
             RippleStyle.WAVE -> 650
             RippleStyle.PULSE -> 520
             RippleStyle.MINIMAL -> 380
         }
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = duration, easing = FastOutSlowInEasing),
-        )
+        try {
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = duration, easing = FastOutSlowInEasing),
+            )
+        } finally {
+            onActiveChange(false)
+        }
     }
 
     val auraTransition = rememberInfiniteTransition(label = "island_aura")
@@ -256,6 +265,26 @@ fun Modifier.frostedBackdrop(enabled: Boolean, blurRadiusPx: Float = 26f): Modif
             renderEffect = RenderEffect
                 .createBlurEffect(blurRadiusPx, blurRadiusPx, Shader.TileMode.CLAMP)
                 .asComposeRenderEffect()
+        }
+    } else {
+        this
+    }
+
+/**
+ * GPU-accelerated Android 12+ (API 31+) content blur used during `AnimatedContent`
+ * crossfades so entering/exiting glyphs melt in organically without relayout.
+ */
+fun Modifier.liquidContentBlur(radiusProvider: () -> Dp): Modifier =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        this.graphicsLayer {
+            val radiusPx = radiusProvider().toPx()
+            renderEffect = if (radiusPx > 0.25f) {
+                RenderEffect
+                    .createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP)
+                    .asComposeRenderEffect()
+            } else {
+                null
+            }
         }
     } else {
         this

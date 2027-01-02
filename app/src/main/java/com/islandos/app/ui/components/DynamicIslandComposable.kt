@@ -2,8 +2,12 @@ package com.islandos.app.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -15,9 +19,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -62,18 +65,25 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -82,6 +92,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.islandos.app.bridge.MindSpaceBridge
 import com.islandos.app.intelligence.ContextMonitor
 import com.islandos.app.model.ActivityType
@@ -91,21 +102,58 @@ import com.islandos.app.model.IslandState
 import com.islandos.app.model.RippleTrigger
 import com.islandos.app.ui.effects.IslandRippleOverlay
 import com.islandos.app.ui.effects.frostedBackdrop
+import com.islandos.app.ui.effects.liquidContentBlur
 import com.islandos.app.ui.effects.rememberAutoDimFactor
 import com.islandos.app.ui.effects.rememberBurnInOffset
 import com.islandos.app.ui.theme.IslandTokens
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
-private val IslandContainerSpring = spring<Dp>(
-    dampingRatio = 0.78f,
-    stiffness = Spring.StiffnessMediumLow,
+// Independent axis spring physics for organic liquid morphing (squash-and-stretch)
+private val IslandWidthSpring = spring<Dp>(
+    dampingRatio = 0.72f,
+    stiffness = 380f,
+)
+private val IslandHeightSpring = spring<Dp>(
+    dampingRatio = 0.76f,
+    stiffness = 300f,
+)
+private val IslandCornerSpring = spring<Dp>(
+    dampingRatio = 0.80f,
+    stiffness = 350f,
+)
+private val SplitBubbleSpringDp = spring<Dp>(
+    dampingRatio = 0.70f,
+    stiffness = 340f,
+)
+private val SplitBubbleSpringFloat = spring<Float>(
+    dampingRatio = 0.70f,
+    stiffness = 340f,
+)
+private val PressSquishSpring = spring<Float>(
+    dampingRatio = 0.68f,
+    stiffness = 600f,
+)
+private val ContentScaleEnterSpring = spring<Float>(
+    dampingRatio = 0.75f,
+    stiffness = 400f,
+)
+private val HairlineFadeSpring = spring<Float>(
+    dampingRatio = 0.82f,
+    stiffness = 360f,
+)
+private val DragSnapBackSpring = spring<Float>(
+    dampingRatio = 0.68f,
+    stiffness = 420f,
 )
 
 object IslandDimensions {
     val ExpandedWidth: Dp = 356.dp
     val CompactDefaultWidth: Dp = 212.dp
     val SplitPrimaryWidth: Dp = 178.dp
-    val SplitBubbleGap: Dp = 8.dp
-    val ExpandedCornerRadius: Dp = 28.dp
+    val SplitBubbleGap: Dp = 6.dp
+    val ExpandedCornerRadius: Dp = 32.dp
 
     fun expandedHeightFor(type: ActivityType): Dp = when (type) {
         ActivityType.CALL -> 96.dp
@@ -186,13 +234,22 @@ fun DynamicIslandComposable(
     onIdleLongPress: () -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val viewConfig = LocalViewConfiguration.current
     val baseHeight = calibration.pillHeightDp.dp
     val idleWidth = calibration.pillWidthDp.dp
 
     val burnInOffset by rememberBurnInOffset(
         enabled = calibration.burnInProtectionEnabled && state is IslandState.Idle
     )
-    val sleepActive = remember(calibration.sleepModeEnabled, calibration.sleepStartHour, calibration.sleepEndHour) {
+    val sleepActive = remember(
+        calibration.sleepModeEnabled,
+        calibration.sleepStartHour,
+        calibration.sleepStartMinute,
+        calibration.sleepEndHour,
+        calibration.sleepEndMinute,
+    ) {
         ContextMonitor.isNightWindowActive(calibration)
     }
     val dimFactor by rememberAutoDimFactor(
@@ -200,10 +257,18 @@ fun DynamicIslandComposable(
         sleepActive = sleepActive,
     )
 
+    var isRippleActive by remember { mutableStateOf(false) }
+
+    // Tactile press-squish & rubber-band drag elasticity (all GPU-driven in graphicsLayer)
+    var isPressed by remember { mutableStateOf(false) }
+    val dragOffsetX = remember { Animatable(0f) }
+    val dragOffsetY = remember { Animatable(0f) }
+    var lastIdleTapMs by remember { mutableLongStateOf(0L) }
+
     val targetWidth = when (state) {
         is IslandState.Idle -> if (calibration.showIdleCutout) idleWidth else 0.dp
-        is IslandState.Compact -> maxOf(idleWidth + 82.dp, IslandDimensions.CompactDefaultWidth)
-        is IslandState.Split -> maxOf(idleWidth + 48.dp, IslandDimensions.SplitPrimaryWidth)
+        is IslandState.Compact -> maxOf(idleWidth + 88.dp, IslandDimensions.CompactDefaultWidth)
+        is IslandState.Split -> maxOf(idleWidth + 52.dp, IslandDimensions.SplitPrimaryWidth)
         is IslandState.Expanded -> calibration.expandedWidthDp.coerceIn(280, 390).dp
     }
 
@@ -215,22 +280,58 @@ fun DynamicIslandComposable(
     }
 
     val targetCornerRadius = when (state) {
-        is IslandState.Expanded -> calibration.expandedCornerRadiusDp.coerceIn(16, 36).dp
+        is IslandState.Expanded -> {
+            if (calibration.expandedCornerRadiusDp == 28) IslandDimensions.ExpandedCornerRadius
+            else calibration.expandedCornerRadiusDp.coerceIn(16, 36).dp
+        }
         else -> targetHeight / 2f
     }
 
-    val animatedWidth by animateDpAsState(targetValue = targetWidth, animationSpec = IslandContainerSpring, label = "w")
-    val animatedHeight by animateDpAsState(targetValue = targetHeight, animationSpec = IslandContainerSpring, label = "h")
-    val animatedCorner by animateDpAsState(targetValue = targetCornerRadius, animationSpec = IslandContainerSpring, label = "r")
+    // Independent axis springs so width leads, height trails, and corner radius morphs cleanly
+    val animatedWidth by animateDpAsState(targetValue = targetWidth, animationSpec = IslandWidthSpring, label = "w")
+    val animatedHeight by animateDpAsState(targetValue = targetHeight, animationSpec = IslandHeightSpring, label = "h")
+    val animatedCorner by animateDpAsState(targetValue = targetCornerRadius, animationSpec = IslandCornerSpring, label = "r")
     val bubbleSize by animateDpAsState(
         targetValue = if (state is IslandState.Split) baseHeight.coerceAtLeast(36.dp) else 0.dp,
-        animationSpec = IslandContainerSpring,
+        animationSpec = SplitBubbleSpringDp,
         label = "bs",
     )
     val bubbleGap by animateDpAsState(
         targetValue = if (state is IslandState.Split) IslandDimensions.SplitBubbleGap else 0.dp,
-        animationSpec = IslandContainerSpring,
+        animationSpec = SplitBubbleSpringDp,
         label = "bg",
+    )
+
+    val pressScaleX by animateFloatAsState(
+        targetValue = if (isPressed) 1.04f else 1f,
+        animationSpec = PressSquishSpring,
+        label = "psx",
+    )
+    val pressScaleY by animateFloatAsState(
+        targetValue = if (isPressed) 1.02f else 1f,
+        animationSpec = PressSquishSpring,
+        label = "psy",
+    )
+
+    // True Hardware Cutout Fusion:
+    // Pure #000000 opaque, zero visible border, zero shadow in Idle / Compact / Split.
+    // Hairline specular border (0.08f) & ambient shadow fade in ONLY on Expanded or active ripple.
+    val showSpecularHairline = state is IslandState.Expanded || isRippleActive
+    val userMaxBorder = (calibration.borderOpacityPercent.coerceIn(0, 40) / 100f)
+    val targetBorderAlpha = if (showSpecularHairline) {
+        minOf(0.08f, userMaxBorder.takeIf { it > 0f } ?: 0.08f) * dimFactor
+    } else {
+        0f
+    }
+    val animatedBorderAlpha by animateFloatAsState(
+        targetValue = targetBorderAlpha,
+        animationSpec = HairlineFadeSpring,
+        label = "border_a",
+    )
+    val animatedElevation by animateDpAsState(
+        targetValue = if (state is IslandState.Expanded) 20.dp else 0.dp,
+        animationSpec = IslandHeightSpring,
+        label = "elev",
     )
 
     val safeWidth = animatedWidth.coerceAtLeast(0.dp)
@@ -241,17 +342,12 @@ fun DynamicIslandComposable(
 
     val pillShape = RoundedCornerShape(safeCorner)
     val bgAlpha = if (state is IslandState.Expanded) {
-        (calibration.expandedBgOpacityPercent.coerceIn(75, 100) / 100f)
+        calibration.expandedBgOpacityPercent.coerceIn(75, 100) / 100f
     } else {
-        1f
+        1f // 100% opaque pure #000000 cutout fusion
     }
-    val borderAlpha = if (state is IslandState.Idle && !calibration.showIdleCutout) {
-        0f
-    } else {
-        (calibration.borderOpacityPercent.coerceIn(0, 40) / 100f) * dimFactor
-    }
-    val borderColor = Color.White.copy(alpha = borderAlpha)
-    val elevation = if (state is IslandState.Expanded) 18.dp else 4.dp
+    val borderColor = Color.White.copy(alpha = animatedBorderAlpha.coerceIn(0f, 1f))
+    val safeElevation = animatedElevation.coerceAtLeast(0.dp)
 
     val activeType = when (state) {
         is IslandState.Compact -> state.activity.type
@@ -260,100 +356,171 @@ fun DynamicIslandComposable(
         IslandState.Idle -> null
     }
 
-    var cumulativeDragY by remember { mutableFloatStateOf(0f) }
-    var cumulativeDragX by remember { mutableFloatStateOf(0f) }
+    val bubbleSlidePx = with(density) { 42.dp.toPx() }
 
+    // Top-anchored Row so the top edge stays pinned to the camera cutout while expanding downward & outward
     Row(
         modifier = modifier
             .offset {
                 if (state is IslandState.Idle) burnInOffset else IntOffset.Zero
             }
-            .pointerInput(state, calibration.swipeUpToCollapse) {
-                if (!calibration.swipeUpToCollapse) return@pointerInput
-                detectVerticalDragGestures(
-                    onDragStart = { cumulativeDragY = 0f },
-                    onVerticalDrag = { _, dragAmount ->
-                        cumulativeDragY += dragAmount
-                        if (cumulativeDragY < -28f) {
-                            cumulativeDragY = 0f
-                            if (state is IslandState.Expanded) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSwipeUp()
+            .pointerInput(
+                state,
+                calibration.showIdleCutout,
+                calibration.swipeUpToCollapse,
+                calibration.pillSwipeEnabled,
+            ) {
+                val enabled = state !is IslandState.Idle || calibration.showIdleCutout
+                if (!enabled) return@pointerInput
+
+                val touchSlop = viewConfig.touchSlop
+                val longPressTimeoutMs = 420L
+                val doubleTapTimeoutMs = 260L
+
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
+                    val downTime = System.currentTimeMillis()
+                    val startX = down.position.x
+                    val startY = down.position.y
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var dragged = false
+                    var longPressTriggered = false
+
+                    isPressed = true
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+
+                    val longPressJob = scope.launch {
+                        delay(longPressTimeoutMs)
+                        if (!dragged && isPressed) {
+                            longPressTriggered = true
+                            isPressed = false
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (state is IslandState.Idle) onIdleLongPress() else onLongPress()
+                        }
+                    }
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(pass = PointerEventPass.Main)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+
+                            if (!change.pressed) {
+                                // Finger lifted
+                                val wasConsumedByChild = change.isConsumed
+                                if (!dragged && !longPressTriggered && !wasConsumedByChild) {
+                                    if (state is IslandState.Idle) {
+                                        if (downTime - lastIdleTapMs <= doubleTapTimeoutMs) {
+                                            lastIdleTapMs = 0L
+                                            onIdleDoubleTap()
+                                        } else {
+                                            lastIdleTapMs = downTime
+                                            onIdleSingleTap()
+                                        }
+                                    } else {
+                                        onTap()
+                                    }
+                                } else if (dragged && state !is IslandState.Idle) {
+                                    if (calibration.swipeUpToCollapse &&
+                                        state is IslandState.Expanded &&
+                                        totalDy < -36f
+                                    ) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSwipeUp()
+                                    } else if (calibration.pillSwipeEnabled && abs(totalDx) > 54f && abs(totalDx) > abs(totalDy)) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSwipeHorizontal(totalDx < 0f)
+                                    }
+                                }
+                                break
+                            }
+
+                            if (change.isConsumed && !dragged) {
+                                // Inner interactive control (e.g., Media seekbar Slider or button) owns this gesture
+                                isPressed = false
+                                longPressJob.cancel()
+                                continue
+                            }
+
+                            totalDx = change.position.x - startX
+                            totalDy = change.position.y - startY
+
+                            if (!dragged && (abs(totalDx) > touchSlop || abs(totalDy) > touchSlop)) {
+                                dragged = true
+                                longPressJob.cancel()
+                            }
+
+                            if (dragged) {
+                                // Hyperbolic rubber-band damping for physically alive thumb resistance
+                                val dampedX = rubberBand(totalDx, limit = 26f, resistance = 110f)
+                                val dampedY = rubberBand(totalDy, limit = 22f, resistance = 120f)
+                                scope.launch {
+                                    dragOffsetX.snapTo(dampedX)
+                                    dragOffsetY.snapTo(dampedY)
+                                }
                             }
                         }
-                    },
-                )
-            }
-            .pointerInput(state, calibration.pillSwipeEnabled) {
-                if (!calibration.pillSwipeEnabled || state is IslandState.Idle) return@pointerInput
-                detectHorizontalDragGestures(
-                    onDragStart = { cumulativeDragX = 0f },
-                    onDragEnd = {
-                        if (cumulativeDragX > 52f) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSwipeHorizontal(false)
-                        } else if (cumulativeDragX < -52f) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSwipeHorizontal(true)
+                    } finally {
+                        longPressJob.cancel()
+                        isPressed = false
+                        scope.launch {
+                            dragOffsetX.animateTo(0f, animationSpec = DragSnapBackSpring)
                         }
-                        cumulativeDragX = 0f
-                    },
-                    onHorizontalDrag = { _, dragAmount ->
-                        cumulativeDragX += dragAmount
-                    },
-                )
+                        scope.launch {
+                            dragOffsetY.animateTo(0f, animationSpec = DragSnapBackSpring)
+                        }
+                    }
+                }
             },
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.Center,
     ) {
+        // Primary Pill (higher zIndex so the Split bubble slides out from behind it)
         Box(
             modifier = Modifier
+                .zIndex(2f)
+                .graphicsLayer {
+                    val pullStretch = (dragOffsetY.value / 160f).coerceIn(-0.04f, 0.06f)
+                    val pullSquashX = -pullStretch * 0.35f
+                    scaleX = (pressScaleX + pullSquashX).coerceIn(0.95f, 1.08f)
+                    scaleY = (pressScaleY + pullStretch).coerceIn(0.95f, 1.09f)
+                    translationX = dragOffsetX.value
+                    translationY = dragOffsetY.value
+                    transformOrigin = TransformOrigin(0.5f, 0f)
+                }
                 .width(safeWidth)
                 .height(safeHeight)
                 .shadow(
-                    elevation = elevation,
+                    elevation = safeElevation,
                     shape = pillShape,
-                    ambientColor = Color.Black.copy(alpha = 0.7f),
-                    spotColor = Color.Black.copy(alpha = 0.7f),
+                    ambientColor = Color.Black.copy(alpha = if (state is IslandState.Expanded) 0.72f else 0f),
+                    spotColor = Color.Black.copy(alpha = if (state is IslandState.Expanded) 0.72f else 0f),
                 )
-                .clip(pillShape)
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    enabled = state !is IslandState.Idle || calibration.showIdleCutout,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        if (state is IslandState.Idle) onIdleSingleTap() else onTap()
-                    },
-                    onDoubleClick = if (state is IslandState.Idle) {
-                        {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onIdleDoubleTap()
-                        }
-                    } else null,
-                    onLongClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        if (state is IslandState.Idle) onIdleLongPress() else onLongPress()
-                    },
-                ),
-            contentAlignment = Alignment.Center,
+                .clip(pillShape),
+            contentAlignment = Alignment.TopCenter,
         ) {
             // Subtle Android 12+ RenderEffect frosted glass backdrop behind expanded card
             if (state is IslandState.Expanded && calibration.frostedBlurEnabled) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.White.copy(alpha = 0.05f * dimFactor))
+                        .background(Color.White.copy(alpha = 0.04f * dimFactor))
                         .frostedBackdrop(enabled = true, blurRadiusPx = 22f),
                 )
             }
 
-            // OLED surface layer
+            // Pure OLED cutout fusion surface layer
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(IslandTokens.OledBlack.copy(alpha = bgAlpha))
-                    .border(width = 1.dp, color = borderColor, shape = pillShape),
+                    .then(
+                        if (animatedBorderAlpha > 0.002f) {
+                            Modifier.border(width = 0.75.dp, color = borderColor, shape = pillShape)
+                        } else {
+                            Modifier
+                        }
+                    ),
             )
 
             // 120Hz radial ripple & breathing border aura
@@ -365,11 +532,17 @@ fun DynamicIslandComposable(
                 cornerRadius = safeCorner,
                 dimFactor = dimFactor,
                 modifier = Modifier.fillMaxSize(),
+                onActiveChange = { active -> isRippleActive = active },
             )
 
+            // iOS signature content crossfade: scale + fade + API 31+ animated blur (8dp -> 0dp / 0dp -> 6dp)
             AnimatedContent(
                 targetState = state,
-                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+                transitionSpec = {
+                    (fadeIn(tween(durationMillis = 180, delayMillis = 50)) +
+                        scaleIn(initialScale = 0.85f, animationSpec = ContentScaleEnterSpring)) togetherWith
+                        (fadeOut(tween(durationMillis = 90)) + scaleOut(targetScale = 0.90f))
+                },
                 contentKey = { target ->
                     when (target) {
                         is IslandState.Idle -> "idle"
@@ -378,58 +551,101 @@ fun DynamicIslandComposable(
                         is IslandState.Expanded -> "expanded:${target.activity.id}:${target.activity.type}"
                     }
                 },
+                modifier = Modifier.fillMaxSize(),
                 label = "island_content",
             ) { current ->
-                when (current) {
-                    is IslandState.Idle -> IdleContent(showDot = calibration.showIdleCutout)
-                    is IslandState.Compact -> CompactContent(
-                        activity = current.activity,
-                        calibration = calibration,
-                    )
-                    is IslandState.Split -> CompactContent(
-                        activity = current.primary,
-                        calibration = calibration,
-                        isSplitPrimary = true,
-                    )
-                    is IslandState.Expanded -> ExpandedContent(
-                        activity = current.activity,
-                        secondary = current.secondary,
-                        calibration = calibration,
-                        onPlayPause = { onPlayPause(current.activity) },
-                        onSkipNext = { onSkipNext(current.activity) },
-                        onSkipPrev = { onSkipPrev(current.activity) },
-                        onSeekMedia = { pos -> onSeekMedia(current.activity, pos) },
-                        onOpenAudioOutput = onOpenAudioOutput,
-                        onAnswerCall = { onAnswerCall(current.activity) },
-                        onDeclineCall = { onDeclineCall(current.activity) },
-                        onDismiss = { onDismiss(current.activity) },
-                        onOpenActivity = { onOpenActivity(current.activity) },
-                        onSecondaryTap = onSecondaryTap,
-                        onCopyOtp = { onCopyOtp(current.activity) },
-                        onQuickReply = { reply -> onQuickReply(current.activity, reply) },
-                        onMute1h = { onMutePackage1h(current.activity) },
-                        onSaveMindSpace = { onSaveToMindSpace(current.activity) },
-                        onOpenUrl = onOpenUrl,
-                        onShareText = onShareText,
-                        onCopyText = onCopyText,
-                        onCopyTracking = { onCopyTracking(current.activity) },
-                        onDetach = { onDetachActivity(current.activity) },
-                    )
+                val contentBlur by transition.animateDp(
+                    transitionSpec = {
+                        when {
+                            targetState == EnterExitState.Visible -> tween(durationMillis = 200, delayMillis = 30)
+                            else -> tween(durationMillis = 95)
+                        }
+                    },
+                    label = "content_blur",
+                ) { enterExit ->
+                    when (enterExit) {
+                        EnterExitState.PreEnter -> 8.dp
+                        EnterExitState.Visible -> 0.dp
+                        EnterExitState.PostExit -> 6.dp
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .liquidContentBlur { contentBlur },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when (current) {
+                        is IslandState.Idle -> IdleContent(showDot = calibration.showIdleCutout)
+                        is IslandState.Compact -> CompactContent(
+                            activity = current.activity,
+                            calibration = calibration,
+                        )
+                        is IslandState.Split -> CompactContent(
+                            activity = current.primary,
+                            calibration = calibration,
+                            isSplitPrimary = true,
+                        )
+                        is IslandState.Expanded -> ExpandedContent(
+                            activity = current.activity,
+                            secondary = current.secondary,
+                            calibration = calibration,
+                            onPlayPause = { onPlayPause(current.activity) },
+                            onSkipNext = { onSkipNext(current.activity) },
+                            onSkipPrev = { onSkipPrev(current.activity) },
+                            onSeekMedia = { pos -> onSeekMedia(current.activity, pos) },
+                            onOpenAudioOutput = onOpenAudioOutput,
+                            onAnswerCall = { onAnswerCall(current.activity) },
+                            onDeclineCall = { onDeclineCall(current.activity) },
+                            onDismiss = { onDismiss(current.activity) },
+                            onOpenActivity = { onOpenActivity(current.activity) },
+                            onSecondaryTap = onSecondaryTap,
+                            onCopyOtp = { onCopyOtp(current.activity) },
+                            onQuickReply = { reply -> onQuickReply(current.activity, reply) },
+                            onMute1h = { onMutePackage1h(current.activity) },
+                            onSaveMindSpace = { onSaveToMindSpace(current.activity) },
+                            onOpenUrl = onOpenUrl,
+                            onShareText = onShareText,
+                            onCopyText = onCopyText,
+                            onCopyTracking = { onCopyTracking(current.activity) },
+                            onDetach = { onDetachActivity(current.activity) },
+                        )
+                    }
                 }
             }
         }
 
+        // Organic Split Bubble sliding out from behind the primary pill
         AnimatedVisibility(
             visible = state is IslandState.Split,
-            enter = fadeIn(tween(160)) + scaleIn(
+            enter = fadeIn(tween(150)) + scaleIn(
                 initialScale = 0.4f,
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+                animationSpec = SplitBubbleSpringFloat,
             ),
-            exit = fadeOut(tween(100)) + scaleOut(targetScale = 0.4f),
+            exit = fadeOut(tween(100)) + scaleOut(
+                targetScale = 0.4f,
+                animationSpec = tween(110),
+            ),
+            modifier = Modifier.zIndex(1f),
         ) {
             val secondary = (state as? IslandState.Split)?.secondary
+            val slideFactor by transition.animateDp(
+                transitionSpec = { SplitBubbleSpringDp },
+                label = "bubble_slide",
+            ) { enterExit ->
+                if (enterExit == EnterExitState.Visible) 0.dp else (-bubbleSlidePx / density.density).dp
+            }
             if (secondary != null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.graphicsLayer {
+                        translationX = slideFactor.toPx() + dragOffsetX.value * 0.55f
+                        translationY = dragOffsetY.value * 0.7f
+                        scaleX = pressScaleX
+                        scaleY = pressScaleY
+                    },
+                ) {
                     Spacer(modifier = Modifier.width(safeBubbleGap))
                     SecondarySplitBubble(
                         activity = secondary,
@@ -445,6 +661,12 @@ fun DynamicIslandComposable(
     }
 }
 
+private fun rubberBand(offset: Float, limit: Float, resistance: Float): Float {
+    val absOffset = abs(offset)
+    val damped = (absOffset / (1f + absOffset / resistance)).coerceAtMost(limit)
+    return if (offset >= 0f) damped else -damped
+}
+
 @Composable
 private fun IdleContent(showDot: Boolean) {
     if (!showDot) return
@@ -458,7 +680,7 @@ private fun IdleContent(showDot: Boolean) {
             modifier = Modifier
                 .size(5.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.16f)),
+                .background(Color.White.copy(alpha = 0.14f)),
         )
     }
 }
@@ -472,16 +694,17 @@ private fun CompactContent(
     val nowMs by rememberNowMs(intervalMs = if (activity.type == ActivityType.TIMER || activity.type == ActivityType.CALL || activity.type == ActivityType.RECORDING) 250L else 1_000L)
     val accent = IslandTokens.accentFor(activity, calibration.expandAccentMode)
 
+    // Generous symmetric horizontal breathing padding balanced around the camera cutout
     val horizontalPad by animateDpAsState(
-        targetValue = if (isSplitPrimary) 9.dp else 11.dp,
-        animationSpec = IslandContainerSpring,
+        targetValue = if (isSplitPrimary) 11.dp else 14.dp,
+        animationSpec = IslandWidthSpring,
         label = "cpad",
     )
 
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = horizontalPad.coerceAtLeast(6.dp)),
+            .padding(horizontal = horizontalPad.coerceAtLeast(8.dp)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -649,10 +872,8 @@ private fun SecondarySplitBubble(
     Box(
         modifier = Modifier
             .size(size)
-            .shadow(4.dp, CircleShape)
             .clip(CircleShape)
             .background(IslandTokens.OledBlack)
-            .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
