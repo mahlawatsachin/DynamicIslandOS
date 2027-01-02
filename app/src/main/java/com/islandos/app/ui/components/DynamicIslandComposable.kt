@@ -63,6 +63,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -73,9 +74,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -91,6 +95,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.islandos.app.bridge.MindSpaceBridge
@@ -110,7 +115,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-// Independent axis spring physics for organic liquid morphing (squash-and-stretch)
+// Unified overshoot morph spring (0f = Compact/Split/Idle, 1f = Expanded)
+private val IslandMorphSpring = spring<Float>(
+    dampingRatio = 0.68f,
+    stiffness = 360f,
+)
+// Independent axis springs for Idle <-> Compact <-> Split transitions (width slightly leads height)
 private val IslandWidthSpring = spring<Dp>(
     dampingRatio = 0.72f,
     stiffness = 380f,
@@ -118,10 +128,6 @@ private val IslandWidthSpring = spring<Dp>(
 private val IslandHeightSpring = spring<Dp>(
     dampingRatio = 0.76f,
     stiffness = 300f,
-)
-private val IslandCornerSpring = spring<Dp>(
-    dampingRatio = 0.80f,
-    stiffness = 350f,
 )
 private val SplitBubbleSpringDp = spring<Dp>(
     dampingRatio = 0.70f,
@@ -265,32 +271,54 @@ fun DynamicIslandComposable(
     val dragOffsetY = remember { Animatable(0f) }
     var lastIdleTapMs by remember { mutableLongStateOf(0L) }
 
-    val targetWidth = when (state) {
+    val isExpanded = state is IslandState.Expanded
+    val morphProgress = remember { Animatable(if (isExpanded) 1f else 0f) }
+    LaunchedEffect(isExpanded) {
+        morphProgress.animateTo(
+            targetValue = if (isExpanded) 1f else 0f,
+            animationSpec = IslandMorphSpring,
+        )
+    }
+
+    // Track collapsed baseline width/height independently (width leads height)
+    val collapsedBaseWidth = when (state) {
         is IslandState.Idle -> if (calibration.showIdleCutout) idleWidth else 0.dp
         is IslandState.Compact -> maxOf(idleWidth + 88.dp, IslandDimensions.CompactDefaultWidth)
         is IslandState.Split -> maxOf(idleWidth + 52.dp, IslandDimensions.SplitPrimaryWidth)
-        is IslandState.Expanded -> calibration.expandedWidthDp.coerceIn(280, 390).dp
-    }
-
-    val targetHeight = when (state) {
-        is IslandState.Idle -> if (calibration.showIdleCutout) baseHeight else 0.dp
-        is IslandState.Compact -> baseHeight.coerceAtLeast(36.dp)
-        is IslandState.Split -> baseHeight.coerceAtLeast(36.dp)
-        is IslandState.Expanded -> IslandDimensions.expandedHeightFor(state.activity.type, calibration)
-    }
-
-    val targetCornerRadius = when (state) {
         is IslandState.Expanded -> {
-            if (calibration.expandedCornerRadiusDp == 28) IslandDimensions.ExpandedCornerRadius
-            else calibration.expandedCornerRadiusDp.coerceIn(16, 36).dp
+            if (state.secondary != null) maxOf(idleWidth + 52.dp, IslandDimensions.SplitPrimaryWidth)
+            else maxOf(idleWidth + 88.dp, IslandDimensions.CompactDefaultWidth)
         }
-        else -> targetHeight / 2f
+    }
+    val collapsedBaseHeight = when (state) {
+        is IslandState.Idle -> if (calibration.showIdleCutout) baseHeight else 0.dp
+        else -> baseHeight.coerceAtLeast(36.dp)
+    }
+    val animatedCollapsedW by animateDpAsState(targetValue = collapsedBaseWidth, animationSpec = IslandWidthSpring, label = "cw")
+    val animatedCollapsedH by animateDpAsState(targetValue = collapsedBaseHeight, animationSpec = IslandHeightSpring, label = "ch")
+
+    val expandedTargetW = calibration.expandedWidthDp.coerceIn(280, 390).dp
+    val expandedTargetH = if (state is IslandState.Expanded) {
+        IslandDimensions.expandedHeightFor(state.activity.type, calibration)
+    } else {
+        IslandDimensions.expandedHeightFor(ActivityType.ALERT, calibration)
+    }
+    val expandedCornerTarget = if (calibration.expandedCornerRadiusDp == 28) {
+        IslandDimensions.ExpandedCornerRadius
+    } else {
+        calibration.expandedCornerRadiusDp.coerceIn(16, 36).dp
     }
 
-    // Independent axis springs so width leads, height trails, and corner radius morphs cleanly
-    val animatedWidth by animateDpAsState(targetValue = targetWidth, animationSpec = IslandWidthSpring, label = "w")
-    val animatedHeight by animateDpAsState(targetValue = targetHeight, animationSpec = IslandHeightSpring, label = "h")
-    val animatedCorner by animateDpAsState(targetValue = targetCornerRadius, animationSpec = IslandCornerSpring, label = "r")
+    // Staggered single-Animatable interpolation: width slightly leads height for liquid squash-and-stretch
+    val rawM = morphProgress.value
+    val widthM = (rawM * 1.05f).coerceIn(-0.08f, 1.12f)
+    val heightM = rawM.coerceIn(-0.06f, 1.10f)
+    val cornerM = rawM.coerceIn(0f, 1f)
+
+    val safeWidth = lerp(animatedCollapsedW, expandedTargetW, widthM).coerceAtLeast(0.dp)
+    val safeHeight = lerp(animatedCollapsedH, expandedTargetH, heightM).coerceAtLeast(0.dp)
+    val safeCorner = lerp((animatedCollapsedH / 2f), expandedCornerTarget, cornerM).coerceAtLeast(0.dp)
+
     val bubbleSize by animateDpAsState(
         targetValue = if (state is IslandState.Split) baseHeight.coerceAtLeast(36.dp) else 0.dp,
         animationSpec = SplitBubbleSpringDp,
@@ -308,45 +336,40 @@ fun DynamicIslandComposable(
         label = "psx",
     )
     val pressScaleY by animateFloatAsState(
-        targetValue = if (isPressed) 1.02f else 1f,
+        targetValue = if (isPressed) 1.04f else 1f,
         animationSpec = PressSquishSpring,
         label = "psy",
     )
 
     // True Hardware Cutout Fusion:
     // Pure #000000 opaque, zero visible border, zero shadow in Idle / Compact / Split.
-    // Hairline specular border (0.08f) & ambient shadow fade in ONLY on Expanded or active ripple.
-    val showSpecularHairline = state is IslandState.Expanded || isRippleActive
+    // Hairline specular border (0.08f) fades in ONLY with morphProgress or active color ripple.
     val userMaxBorder = (calibration.borderOpacityPercent.coerceIn(0, 40) / 100f)
-    val targetBorderAlpha = if (showSpecularHairline) {
-        minOf(0.08f, userMaxBorder.takeIf { it > 0f } ?: 0.08f) * dimFactor
-    } else {
-        0f
-    }
-    val animatedBorderAlpha by animateFloatAsState(
-        targetValue = targetBorderAlpha,
+    val maxHairlineAlpha = minOf(0.08f, userMaxBorder.takeIf { it > 0f } ?: 0.08f) * dimFactor
+    val rippleBorderTarget = if (isRippleActive) 1f else 0f
+    val rippleBorderFade by animateFloatAsState(
+        targetValue = rippleBorderTarget,
         animationSpec = HairlineFadeSpring,
-        label = "border_a",
+        label = "ripple_border",
     )
+    val effectiveHairlineAlpha = (maxOf(rawM.coerceIn(0f, 1f), rippleBorderFade) * maxHairlineAlpha)
+        .coerceIn(0f, 0.08f)
+
     val animatedElevation by animateDpAsState(
-        targetValue = if (state is IslandState.Expanded) 20.dp else 0.dp,
+        targetValue = if (isExpanded) 20.dp else 0.dp,
         animationSpec = IslandHeightSpring,
         label = "elev",
     )
 
-    val safeWidth = animatedWidth.coerceAtLeast(0.dp)
-    val safeHeight = animatedHeight.coerceAtLeast(0.dp)
-    val safeCorner = animatedCorner.coerceAtLeast(0.dp)
     val safeBubbleSize = bubbleSize.coerceAtLeast(0.dp)
     val safeBubbleGap = bubbleGap.coerceAtLeast(0.dp)
 
     val pillShape = RoundedCornerShape(safeCorner)
-    val bgAlpha = if (state is IslandState.Expanded) {
+    val bgAlpha = if (isExpanded) {
         calibration.expandedBgOpacityPercent.coerceIn(75, 100) / 100f
     } else {
         1f // 100% opaque pure #000000 cutout fusion
     }
-    val borderColor = Color.White.copy(alpha = animatedBorderAlpha.coerceIn(0f, 1f))
     val safeElevation = animatedElevation.coerceAtLeast(0.dp)
 
     val activeType = when (state) {
@@ -358,7 +381,8 @@ fun DynamicIslandComposable(
 
     val bubbleSlidePx = with(density) { 42.dp.toPx() }
 
-    // Top-anchored Row so the top edge stays pinned to the camera cutout while expanding downward & outward
+    // Top-anchored Row so the top edge stays pinned to the camera cutout while expanding downward & outward.
+    // Gesture detector wraps the FULL visible pill Box OUTSIDE Modifier.clip() for reliable tap-to-expand.
     Row(
         modifier = modifier
             .offset {
@@ -373,8 +397,9 @@ fun DynamicIslandComposable(
                 val enabled = state !is IslandState.Idle || calibration.showIdleCutout
                 if (!enabled) return@pointerInput
 
-                val touchSlop = viewConfig.touchSlop
-                val longPressTimeoutMs = 420L
+                // Generous tap slop near camera cutout prevents thumb micro-jitter from cancelling taps
+                val effectiveTapSlop = maxOf(viewConfig.touchSlop * 1.6f, 24f)
+                val longPressTimeoutMs = 450L
                 val doubleTapTimeoutMs = 260L
 
                 awaitEachGesture {
@@ -406,7 +431,6 @@ fun DynamicIslandComposable(
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
 
                             if (!change.pressed) {
-                                // Finger lifted
                                 val wasConsumedByChild = change.isConsumed
                                 if (!dragged && !longPressTriggered && !wasConsumedByChild) {
                                     if (state is IslandState.Idle) {
@@ -436,7 +460,6 @@ fun DynamicIslandComposable(
                             }
 
                             if (change.isConsumed && !dragged) {
-                                // Inner interactive control (e.g., Media seekbar Slider or button) owns this gesture
                                 isPressed = false
                                 longPressJob.cancel()
                                 continue
@@ -445,13 +468,12 @@ fun DynamicIslandComposable(
                             totalDx = change.position.x - startX
                             totalDy = change.position.y - startY
 
-                            if (!dragged && (abs(totalDx) > touchSlop || abs(totalDy) > touchSlop)) {
+                            if (!dragged && (abs(totalDx) > effectiveTapSlop || abs(totalDy) > effectiveTapSlop)) {
                                 dragged = true
                                 longPressJob.cancel()
                             }
 
                             if (dragged) {
-                                // Hyperbolic rubber-band damping for physically alive thumb resistance
                                 val dampedX = rubberBand(totalDx, limit = 26f, resistance = 110f)
                                 val dampedY = rubberBand(totalDy, limit = 22f, resistance = 120f)
                                 scope.launch {
@@ -493,14 +515,29 @@ fun DynamicIslandComposable(
                 .shadow(
                     elevation = safeElevation,
                     shape = pillShape,
-                    ambientColor = Color.Black.copy(alpha = if (state is IslandState.Expanded) 0.72f else 0f),
-                    spotColor = Color.Black.copy(alpha = if (state is IslandState.Expanded) 0.72f else 0f),
+                    ambientColor = Color.Black.copy(alpha = if (isExpanded) 0.72f else 0f),
+                    spotColor = Color.Black.copy(alpha = if (isExpanded) 0.72f else 0f),
                 )
+                .drawBehind {
+                    // Fluid pill-to-squircle OLED surface drawn directly on Canvas (zero nested Boxes)
+                    val cr = CornerRadius(safeCorner.toPx(), safeCorner.toPx())
+                    drawRoundRect(
+                        color = IslandTokens.OledBlack.copy(alpha = bgAlpha),
+                        cornerRadius = cr,
+                    )
+                    if (effectiveHairlineAlpha > 0.002f) {
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = effectiveHairlineAlpha),
+                            cornerRadius = cr,
+                            style = Stroke(width = 0.75.dp.toPx()),
+                        )
+                    }
+                }
                 .clip(pillShape),
             contentAlignment = Alignment.TopCenter,
         ) {
             // Subtle Android 12+ RenderEffect frosted glass backdrop behind expanded card
-            if (state is IslandState.Expanded && calibration.frostedBlurEnabled) {
+            if (isExpanded && calibration.frostedBlurEnabled) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -508,20 +545,6 @@ fun DynamicIslandComposable(
                         .frostedBackdrop(enabled = true, blurRadiusPx = 22f),
                 )
             }
-
-            // Pure OLED cutout fusion surface layer
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(IslandTokens.OledBlack.copy(alpha = bgAlpha))
-                    .then(
-                        if (animatedBorderAlpha > 0.002f) {
-                            Modifier.border(width = 0.75.dp, color = borderColor, shape = pillShape)
-                        } else {
-                            Modifier
-                        }
-                    ),
-            )
 
             // 120Hz radial ripple & breathing border aura
             IslandRippleOverlay(

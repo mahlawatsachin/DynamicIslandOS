@@ -16,8 +16,8 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
@@ -136,8 +136,8 @@ class IslandOverlayService : LifecycleService() {
             return
         }
 
-        attachOverlayView()
         attachEdgeOverlayView()
+        attachOverlayView()
         serviceLifecycleOwner.onStart()
         systemEventMonitor.start(latestCalibration)
         telemetryMonitor.start(latestCalibration)
@@ -314,11 +314,10 @@ class IslandOverlayService : LifecycleService() {
             initialSize.first,
             initialSize.second,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            // Proven SmartIsland overlay flags: ONLY FLAG_NOT_FOCUSABLE | FLAG_LAYOUT_IN_SCREEN.
+            // Never FLAG_NOT_TOUCHABLE or FLAG_LAYOUT_NO_LIMITS (which desyncs hit-testing on Android 14–16).
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -329,14 +328,8 @@ class IslandOverlayService : LifecycleService() {
 
         val composeView = ComposeView(this).apply {
             attachLifecycleOwners(this)
-            setOnTouchListener { _, event ->
-                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE &&
-                    latestState is IslandState.Expanded
-                ) {
-                    IslandStateRepository.collapse()
-                }
-                false
-            }
+            isClickable = true
+            isFocusable = false
 
             setContent {
                 val state by IslandStateRepository.state.collectAsStateWithLifecycle()
@@ -356,6 +349,7 @@ class IslandOverlayService : LifecycleService() {
                             rippleTrigger = ripple,
                             onTap = {
                                 val current = state
+                                Log.d("ISLAND_TAP", "Tapped state=$current")
                                 if (calibration.pillTapAction == PillTapAction.OPEN_APP && current !is IslandState.Expanded) {
                                     val target = when (current) {
                                         is IslandState.Compact -> current.activity
@@ -364,6 +358,8 @@ class IslandOverlayService : LifecycleService() {
                                     }
                                     if (target != null) {
                                         IslandActionBridge.onOpenSourceApp(this@IslandOverlayService, target)
+                                    } else {
+                                        IslandStateRepository.toggleExpand()
                                     }
                                 } else {
                                     IslandStateRepository.toggleExpand()
@@ -445,8 +441,7 @@ class IslandOverlayService : LifecycleService() {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -618,21 +613,22 @@ class IslandOverlayService : LifecycleService() {
 
         val (widthDp, heightDp) = when (state) {
             is IslandState.Idle -> {
-                if (calibration.showIdleCutout) (baseW + 8) to (calibration.pillHeightDp + 8) else 1 to 1
+                if (calibration.showIdleCutout) (baseW + 16) to (baseH + 14) else 1 to 1
             }
             is IslandState.Compact -> {
-                val pillW = maxOf(baseW + 82, IslandDimensions.CompactDefaultWidth.value.toInt())
-                (pillW + 16) to (baseH + 14)
+                val pillW = maxOf(baseW + 88, IslandDimensions.CompactDefaultWidth.value.toInt())
+                // Extra padding accounts for press-squish (1.04x) & elastic overshoot without clipping touches
+                (pillW + 28) to (baseH + 20)
             }
             is IslandState.Split -> {
-                val pillW = maxOf(baseW + 48, IslandDimensions.SplitPrimaryWidth.value.toInt())
+                val pillW = maxOf(baseW + 52, IslandDimensions.SplitPrimaryWidth.value.toInt())
                 val totalW = pillW + IslandDimensions.SplitBubbleGap.value.toInt() + baseH
-                (totalW + 18) to (baseH + 14)
+                (totalW + 28) to (baseH + 20)
             }
             is IslandState.Expanded -> {
                 val cardW = calibration.expandedWidthDp.coerceIn(280, 390)
                 val cardH = IslandDimensions.expandedHeightFor(state.activity.type, calibration).value.toInt()
-                (cardW + 32) to (cardH + 36)
+                (cardW + 38) to (cardH + 44)
             }
         }
 
