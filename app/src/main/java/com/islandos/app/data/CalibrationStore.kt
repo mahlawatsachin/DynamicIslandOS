@@ -78,11 +78,27 @@ class CalibrationStore(private val context: Context) {
         val COMMUTE_LOCK = booleanPreferencesKey("commute_lock_enabled")
         val SLEEP_MODE = booleanPreferencesKey("sleep_mode_enabled")
         val SLEEP_START_HOUR = intPreferencesKey("sleep_start_hour")
+        val SLEEP_START_MINUTE = intPreferencesKey("sleep_start_minute")
         val SLEEP_END_HOUR = intPreferencesKey("sleep_end_hour")
+        val SLEEP_END_MINUTE = intPreferencesKey("sleep_end_minute")
         val APP_FILTER_MODE = stringPreferencesKey("app_filter_mode")
         val FILTERED_PACKAGES = stringSetPreferencesKey("filtered_packages")
+        val PINNED_PRIORITY_PACKAGES = stringSetPreferencesKey("pinned_priority_packages")
+        val BLOCKED_KEYWORDS = stringSetPreferencesKey("blocked_keywords")
+        val ALLOWED_KEYWORDS = stringSetPreferencesKey("allowed_keywords")
         val BLOCKED_TODAY_COUNT = intPreferencesKey("blocked_today_count")
         val BLOCKED_TODAY_DATE = stringPreferencesKey("blocked_today_date")
+
+        // Smart Category Toggles
+        val CATEGORY_CALLS = booleanPreferencesKey("category_calls")
+        val CATEGORY_MEDIA = booleanPreferencesKey("category_media")
+        val CATEGORY_TIMERS_ALARMS = booleanPreferencesKey("category_timers_alarms")
+        val CATEGORY_CHAT_MESSAGES = booleanPreferencesKey("category_chat_messages")
+        val CATEGORY_UPI_BANK = booleanPreferencesKey("category_upi_bank")
+        val CATEGORY_OTPS = booleanPreferencesKey("category_otps")
+        val CATEGORY_DELIVERY_RIDES = booleanPreferencesKey("category_delivery_rides")
+        val CATEGORY_DOWNLOADS = booleanPreferencesKey("category_downloads")
+        val CATEGORY_SYSTEM_EVENTS = booleanPreferencesKey("category_system_events")
 
         // Ripple & Visual Effects
         val RIPPLE_ENABLED = booleanPreferencesKey("ripple_enabled")
@@ -91,8 +107,11 @@ class CalibrationStore(private val context: Context) {
         val AUTO_DIM = booleanPreferencesKey("auto_dim_enabled")
         val FROSTED_BLUR = booleanPreferencesKey("frosted_blur_enabled")
 
-        // Pro Extras & Out-of-Notch
+        // Pro Extras & Out-of-Notch / Auto-Hide Rules
         val FULLSCREEN_AUTO_HIDE = booleanPreferencesKey("fullscreen_auto_hide")
+        val AUTO_HIDE_CAMERA = booleanPreferencesKey("auto_hide_camera")
+        val AUTO_HIDE_LOCKSCREEN = booleanPreferencesKey("auto_hide_lockscreen")
+        val AUTO_HIDE_AOD = booleanPreferencesKey("auto_hide_aod")
         val IDLE_SINGLE_TAP = stringPreferencesKey("idle_single_tap")
         val IDLE_DOUBLE_TAP = stringPreferencesKey("idle_double_tap")
         val IDLE_LONG_PRESS = stringPreferencesKey("idle_long_press")
@@ -161,9 +180,23 @@ class CalibrationStore(private val context: Context) {
                 commuteLockEnabled = prefs[Keys.COMMUTE_LOCK] ?: d.commuteLockEnabled,
                 sleepModeEnabled = prefs[Keys.SLEEP_MODE] ?: d.sleepModeEnabled,
                 sleepStartHour = prefs[Keys.SLEEP_START_HOUR] ?: d.sleepStartHour,
+                sleepStartMinute = prefs[Keys.SLEEP_START_MINUTE] ?: d.sleepStartMinute,
                 sleepEndHour = prefs[Keys.SLEEP_END_HOUR] ?: d.sleepEndHour,
+                sleepEndMinute = prefs[Keys.SLEEP_END_MINUTE] ?: d.sleepEndMinute,
                 appFilterMode = enumByName(prefs[Keys.APP_FILTER_MODE], d.appFilterMode),
                 filteredPackages = prefs[Keys.FILTERED_PACKAGES] ?: d.filteredPackages,
+                pinnedPriorityPackages = prefs[Keys.PINNED_PRIORITY_PACKAGES] ?: d.pinnedPriorityPackages,
+                blockedKeywords = prefs[Keys.BLOCKED_KEYWORDS] ?: d.blockedKeywords,
+                allowedKeywords = prefs[Keys.ALLOWED_KEYWORDS] ?: d.allowedKeywords,
+                categoryCalls = prefs[Keys.CATEGORY_CALLS] ?: d.categoryCalls,
+                categoryMedia = prefs[Keys.CATEGORY_MEDIA] ?: d.categoryMedia,
+                categoryTimersAlarms = prefs[Keys.CATEGORY_TIMERS_ALARMS] ?: d.categoryTimersAlarms,
+                categoryChatMessages = prefs[Keys.CATEGORY_CHAT_MESSAGES] ?: d.categoryChatMessages,
+                categoryUpiBank = prefs[Keys.CATEGORY_UPI_BANK] ?: d.categoryUpiBank,
+                categoryOtps = prefs[Keys.CATEGORY_OTPS] ?: d.categoryOtps,
+                categoryDeliveryRides = prefs[Keys.CATEGORY_DELIVERY_RIDES] ?: d.categoryDeliveryRides,
+                categoryDownloads = prefs[Keys.CATEGORY_DOWNLOADS] ?: d.categoryDownloads,
+                categorySystemEvents = prefs[Keys.CATEGORY_SYSTEM_EVENTS] ?: d.categorySystemEvents,
                 blockedTodayCount = blockedCount,
                 blockedTodayDate = today,
                 rippleEnabled = prefs[Keys.RIPPLE_ENABLED] ?: d.rippleEnabled,
@@ -172,6 +205,9 @@ class CalibrationStore(private val context: Context) {
                 autoDimEnabled = prefs[Keys.AUTO_DIM] ?: d.autoDimEnabled,
                 frostedBlurEnabled = prefs[Keys.FROSTED_BLUR] ?: d.frostedBlurEnabled,
                 fullscreenAutoHide = prefs[Keys.FULLSCREEN_AUTO_HIDE] ?: d.fullscreenAutoHide,
+                autoHideCameraApp = prefs[Keys.AUTO_HIDE_CAMERA] ?: d.autoHideCameraApp,
+                autoHideLockscreen = prefs[Keys.AUTO_HIDE_LOCKSCREEN] ?: d.autoHideLockscreen,
+                autoHideAod = prefs[Keys.AUTO_HIDE_AOD] ?: d.autoHideAod,
                 idleSingleTap = enumByName(prefs[Keys.IDLE_SINGLE_TAP], d.idleSingleTap),
                 idleDoubleTap = enumByName(prefs[Keys.IDLE_DOUBLE_TAP], d.idleDoubleTap),
                 idleLongPress = enumByName(prefs[Keys.IDLE_LONG_PRESS], d.idleLongPress),
@@ -232,6 +268,16 @@ class CalibrationStore(private val context: Context) {
     suspend fun setSleepModeEnabled(enabled: Boolean) = edit { it[Keys.SLEEP_MODE] = enabled }
     suspend fun setSleepStartHour(hour: Int) = edit { it[Keys.SLEEP_START_HOUR] = hour.coerceIn(0, 23) }
     suspend fun setSleepEndHour(hour: Int) = edit { it[Keys.SLEEP_END_HOUR] = hour.coerceIn(0, 23) }
+    suspend fun setSleepStartTime(hour: Int, minute: Int) = edit {
+        it[Keys.SLEEP_START_HOUR] = hour.coerceIn(0, 23)
+        it[Keys.SLEEP_START_MINUTE] = minute.coerceIn(0, 59)
+    }
+
+    suspend fun setSleepEndTime(hour: Int, minute: Int) = edit {
+        it[Keys.SLEEP_END_HOUR] = hour.coerceIn(0, 23)
+        it[Keys.SLEEP_END_MINUTE] = minute.coerceIn(0, 59)
+    }
+
     suspend fun setAppFilterMode(mode: FilterMode) = edit { it[Keys.APP_FILTER_MODE] = mode.name }
     suspend fun setFilteredPackages(packages: Set<String>) = edit { it[Keys.FILTERED_PACKAGES] = packages }
 
@@ -239,6 +285,54 @@ class CalibrationStore(private val context: Context) {
         val next = (prefs[Keys.FILTERED_PACKAGES] ?: emptySet()).toMutableSet()
         if (!next.add(pkg)) next.remove(pkg)
         prefs[Keys.FILTERED_PACKAGES] = next
+    }
+
+    suspend fun togglePinnedPriorityPackage(pkg: String) = edit { prefs ->
+        val next = (prefs[Keys.PINNED_PRIORITY_PACKAGES] ?: emptySet()).toMutableSet()
+        if (!next.add(pkg)) next.remove(pkg)
+        prefs[Keys.PINNED_PRIORITY_PACKAGES] = next
+    }
+
+    suspend fun addBlockedKeyword(raw: String) = edit { prefs ->
+        val kw = com.islandos.app.intelligence.FilterManager.normalizeKeyword(raw)
+        if (kw.isBlank()) return@edit
+        val next = (prefs[Keys.BLOCKED_KEYWORDS] ?: emptySet()).toMutableSet()
+        next.add(kw)
+        prefs[Keys.BLOCKED_KEYWORDS] = next
+    }
+
+    suspend fun removeBlockedKeyword(keyword: String) = edit { prefs ->
+        val next = (prefs[Keys.BLOCKED_KEYWORDS] ?: emptySet()).toMutableSet()
+        next.remove(keyword)
+        prefs[Keys.BLOCKED_KEYWORDS] = next
+    }
+
+    suspend fun addAllowedKeyword(raw: String) = edit { prefs ->
+        val kw = com.islandos.app.intelligence.FilterManager.normalizeKeyword(raw)
+        if (kw.isBlank()) return@edit
+        val next = (prefs[Keys.ALLOWED_KEYWORDS] ?: emptySet()).toMutableSet()
+        next.add(kw)
+        prefs[Keys.ALLOWED_KEYWORDS] = next
+    }
+
+    suspend fun removeAllowedKeyword(keyword: String) = edit { prefs ->
+        val next = (prefs[Keys.ALLOWED_KEYWORDS] ?: emptySet()).toMutableSet()
+        next.remove(keyword)
+        prefs[Keys.ALLOWED_KEYWORDS] = next
+    }
+
+    suspend fun setCategoryEnabled(category: com.islandos.app.model.SmartCategory, enabled: Boolean) = edit { prefs ->
+        when (category) {
+            com.islandos.app.model.SmartCategory.CALLS -> prefs[Keys.CATEGORY_CALLS] = enabled
+            com.islandos.app.model.SmartCategory.MEDIA -> prefs[Keys.CATEGORY_MEDIA] = enabled
+            com.islandos.app.model.SmartCategory.TIMERS_ALARMS -> prefs[Keys.CATEGORY_TIMERS_ALARMS] = enabled
+            com.islandos.app.model.SmartCategory.CHAT_MESSAGES -> prefs[Keys.CATEGORY_CHAT_MESSAGES] = enabled
+            com.islandos.app.model.SmartCategory.UPI_BANK -> prefs[Keys.CATEGORY_UPI_BANK] = enabled
+            com.islandos.app.model.SmartCategory.OTPS -> prefs[Keys.CATEGORY_OTPS] = enabled
+            com.islandos.app.model.SmartCategory.DELIVERY_RIDES -> prefs[Keys.CATEGORY_DELIVERY_RIDES] = enabled
+            com.islandos.app.model.SmartCategory.DOWNLOADS -> prefs[Keys.CATEGORY_DOWNLOADS] = enabled
+            com.islandos.app.model.SmartCategory.SYSTEM_EVENTS -> prefs[Keys.CATEGORY_SYSTEM_EVENTS] = enabled
+        }
     }
 
     suspend fun incrementBlockedToday() = edit { prefs ->
@@ -261,8 +355,11 @@ class CalibrationStore(private val context: Context) {
     suspend fun setAutoDimEnabled(enabled: Boolean) = edit { it[Keys.AUTO_DIM] = enabled }
     suspend fun setFrostedBlurEnabled(enabled: Boolean) = edit { it[Keys.FROSTED_BLUR] = enabled }
 
-    // --- Pro Extras & Out-of-Notch ---
+    // --- Pro Extras & Out-of-Notch / Auto-Hide Rules ---
     suspend fun setFullscreenAutoHide(enabled: Boolean) = edit { it[Keys.FULLSCREEN_AUTO_HIDE] = enabled }
+    suspend fun setAutoHideCameraApp(enabled: Boolean) = edit { it[Keys.AUTO_HIDE_CAMERA] = enabled }
+    suspend fun setAutoHideLockscreen(enabled: Boolean) = edit { it[Keys.AUTO_HIDE_LOCKSCREEN] = enabled }
+    suspend fun setAutoHideAod(enabled: Boolean) = edit { it[Keys.AUTO_HIDE_AOD] = enabled }
     suspend fun setIdleSingleTap(shortcut: IdleCutoutShortcut) = edit { it[Keys.IDLE_SINGLE_TAP] = shortcut.name }
     suspend fun setIdleDoubleTap(shortcut: IdleCutoutShortcut) = edit { it[Keys.IDLE_DOUBLE_TAP] = shortcut.name }
     suspend fun setIdleLongPress(shortcut: IdleCutoutShortcut) = edit { it[Keys.IDLE_LONG_PRESS] = shortcut.name }
@@ -345,15 +442,32 @@ class CalibrationStore(private val context: Context) {
             put("commuteLockEnabled", s.commuteLockEnabled)
             put("sleepModeEnabled", s.sleepModeEnabled)
             put("sleepStartHour", s.sleepStartHour)
+            put("sleepStartMinute", s.sleepStartMinute)
             put("sleepEndHour", s.sleepEndHour)
+            put("sleepEndMinute", s.sleepEndMinute)
             put("appFilterMode", s.appFilterMode.name)
             put("filteredPackages", JSONArray(s.filteredPackages.toList()))
+            put("pinnedPriorityPackages", JSONArray(s.pinnedPriorityPackages.toList()))
+            put("blockedKeywords", JSONArray(s.blockedKeywords.toList()))
+            put("allowedKeywords", JSONArray(s.allowedKeywords.toList()))
+            put("categoryCalls", s.categoryCalls)
+            put("categoryMedia", s.categoryMedia)
+            put("categoryTimersAlarms", s.categoryTimersAlarms)
+            put("categoryChatMessages", s.categoryChatMessages)
+            put("categoryUpiBank", s.categoryUpiBank)
+            put("categoryOtps", s.categoryOtps)
+            put("categoryDeliveryRides", s.categoryDeliveryRides)
+            put("categoryDownloads", s.categoryDownloads)
+            put("categorySystemEvents", s.categorySystemEvents)
             put("rippleEnabled", s.rippleEnabled)
             put("rippleStyle", s.rippleStyle.name)
             put("burnInProtectionEnabled", s.burnInProtectionEnabled)
             put("autoDimEnabled", s.autoDimEnabled)
             put("frostedBlurEnabled", s.frostedBlurEnabled)
             put("fullscreenAutoHide", s.fullscreenAutoHide)
+            put("autoHideCameraApp", s.autoHideCameraApp)
+            put("autoHideLockscreen", s.autoHideLockscreen)
+            put("autoHideAod", s.autoHideAod)
             put("idleSingleTap", s.idleSingleTap.name)
             put("idleDoubleTap", s.idleDoubleTap.name)
             put("idleLongPress", s.idleLongPress.name)
@@ -379,8 +493,8 @@ class CalibrationStore(private val context: Context) {
      */
     suspend fun importFromJson(rawJson: String): Boolean = runCatching {
         val obj = JSONObject(rawJson)
-        val pkgs = buildSet {
-            val arr = obj.optJSONArray("filteredPackages")
+        fun readStringSet(key: String): Set<String> = buildSet {
+            val arr = obj.optJSONArray(key)
             if (arr != null) {
                 for (i in 0 until arr.length()) {
                     val value = arr.optString(i)
@@ -388,6 +502,10 @@ class CalibrationStore(private val context: Context) {
                 }
             }
         }
+        val pkgs = readStringSet("filteredPackages")
+        val pinnedPkgs = readStringSet("pinnedPriorityPackages")
+        val blockedKw = readStringSet("blockedKeywords")
+        val allowedKw = readStringSet("allowedKeywords")
         val d = CalibrationSettings.DEFAULT
         edit { p ->
             p[Keys.OFFSET_X] = obj.optInt("offsetX", d.offsetX).coerceIn(-120, 120)
@@ -422,15 +540,32 @@ class CalibrationStore(private val context: Context) {
             p[Keys.COMMUTE_LOCK] = obj.optBoolean("commuteLockEnabled", d.commuteLockEnabled)
             p[Keys.SLEEP_MODE] = obj.optBoolean("sleepModeEnabled", d.sleepModeEnabled)
             p[Keys.SLEEP_START_HOUR] = obj.optInt("sleepStartHour", d.sleepStartHour).coerceIn(0, 23)
+            p[Keys.SLEEP_START_MINUTE] = obj.optInt("sleepStartMinute", d.sleepStartMinute).coerceIn(0, 59)
             p[Keys.SLEEP_END_HOUR] = obj.optInt("sleepEndHour", d.sleepEndHour).coerceIn(0, 23)
+            p[Keys.SLEEP_END_MINUTE] = obj.optInt("sleepEndMinute", d.sleepEndMinute).coerceIn(0, 59)
             p[Keys.APP_FILTER_MODE] = enumByName(obj.optString("appFilterMode"), d.appFilterMode).name
             p[Keys.FILTERED_PACKAGES] = pkgs
+            p[Keys.PINNED_PRIORITY_PACKAGES] = pinnedPkgs
+            p[Keys.BLOCKED_KEYWORDS] = blockedKw
+            p[Keys.ALLOWED_KEYWORDS] = allowedKw
+            p[Keys.CATEGORY_CALLS] = obj.optBoolean("categoryCalls", d.categoryCalls)
+            p[Keys.CATEGORY_MEDIA] = obj.optBoolean("categoryMedia", d.categoryMedia)
+            p[Keys.CATEGORY_TIMERS_ALARMS] = obj.optBoolean("categoryTimersAlarms", d.categoryTimersAlarms)
+            p[Keys.CATEGORY_CHAT_MESSAGES] = obj.optBoolean("categoryChatMessages", d.categoryChatMessages)
+            p[Keys.CATEGORY_UPI_BANK] = obj.optBoolean("categoryUpiBank", d.categoryUpiBank)
+            p[Keys.CATEGORY_OTPS] = obj.optBoolean("categoryOtps", d.categoryOtps)
+            p[Keys.CATEGORY_DELIVERY_RIDES] = obj.optBoolean("categoryDeliveryRides", d.categoryDeliveryRides)
+            p[Keys.CATEGORY_DOWNLOADS] = obj.optBoolean("categoryDownloads", d.categoryDownloads)
+            p[Keys.CATEGORY_SYSTEM_EVENTS] = obj.optBoolean("categorySystemEvents", d.categorySystemEvents)
             p[Keys.RIPPLE_ENABLED] = obj.optBoolean("rippleEnabled", d.rippleEnabled)
             p[Keys.RIPPLE_STYLE] = enumByName(obj.optString("rippleStyle"), d.rippleStyle).name
             p[Keys.BURN_IN_PROTECTION] = obj.optBoolean("burnInProtectionEnabled", d.burnInProtectionEnabled)
             p[Keys.AUTO_DIM] = obj.optBoolean("autoDimEnabled", d.autoDimEnabled)
             p[Keys.FROSTED_BLUR] = obj.optBoolean("frostedBlurEnabled", d.frostedBlurEnabled)
             p[Keys.FULLSCREEN_AUTO_HIDE] = obj.optBoolean("fullscreenAutoHide", d.fullscreenAutoHide)
+            p[Keys.AUTO_HIDE_CAMERA] = obj.optBoolean("autoHideCameraApp", d.autoHideCameraApp)
+            p[Keys.AUTO_HIDE_LOCKSCREEN] = obj.optBoolean("autoHideLockscreen", d.autoHideLockscreen)
+            p[Keys.AUTO_HIDE_AOD] = obj.optBoolean("autoHideAod", d.autoHideAod)
             p[Keys.IDLE_SINGLE_TAP] = enumByName(obj.optString("idleSingleTap"), d.idleSingleTap).name
             p[Keys.IDLE_DOUBLE_TAP] = enumByName(obj.optString("idleDoubleTap"), d.idleDoubleTap).name
             p[Keys.IDLE_LONG_PRESS] = enumByName(obj.optString("idleLongPress"), d.idleLongPress).name

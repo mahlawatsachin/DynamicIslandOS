@@ -102,14 +102,21 @@ class IslandNotificationListener : NotificationListenerService(),
                 calibrationStore?.settings?.collect { settings ->
                     latestSettings = settings
                     IslandStateRepository.setCommuteLockEnabled(settings.commuteLockEnabled)
-                    if (!settings.eventOtp) {
+                    IslandStateRepository.setPinnedPriorityPackages(settings.pinnedPriorityPackages)
+                    if (!settings.categoryCalls) IslandStateRepository.removeByType(ActivityType.CALL)
+                    if (!settings.categoryMedia) IslandStateRepository.removeByType(ActivityType.MEDIA)
+                    if (!settings.categoryTimersAlarms) IslandStateRepository.removeByType(ActivityType.TIMER)
+                    if (!settings.categoryOtps || !settings.eventOtp) {
                         IslandStateRepository.removeByType(ActivityType.OTP)
                     }
                     if (!settings.eventNavigation) {
                         IslandStateRepository.removeByType(ActivityType.NAVIGATION)
                     }
-                    if (!settings.upiFlashEnabled) {
+                    if (!settings.categoryUpiBank || !settings.upiFlashEnabled) {
                         IslandStateRepository.removeByType(ActivityType.UPI)
+                    }
+                    if (!settings.categoryDeliveryRides && !settings.categoryDownloads) {
+                        IslandStateRepository.removeByType(ActivityType.DELIVERY)
                     }
                 }
             }
@@ -381,6 +388,7 @@ class IslandNotificationListener : NotificationListenerService(),
 
         when {
             isCall -> {
+                if (!settings.categoryCalls) return
                 val (answerIntent, declineIntent) = extractCallActions(notification)
                 IslandActionBridge.registerCallIntents(baseId, answerIntent, declineIntent)
                 val incoming = answerIntent != null || notification.fullScreenIntent != null
@@ -433,6 +441,7 @@ class IslandNotificationListener : NotificationListenerService(),
             }
 
             hasChronometer && (isOngoing || categorySafe == Notification.CATEGORY_ALARM || isTimerText(title, text)) -> {
+                if (!settings.categoryTimersAlarms) return
                 val whenTime = notification.`when`.takeIf { it > 0L } ?: System.currentTimeMillis()
                 IslandStateRepository.pushActivity(
                     IslandActivity(
@@ -449,7 +458,7 @@ class IslandNotificationListener : NotificationListenerService(),
                 )
             }
 
-            settings.upiFlashEnabled && actions.upi != null -> {
+            settings.categoryUpiBank && settings.upiFlashEnabled && actions.upi != null -> {
                 val upi = actions.upi
                 IslandStateRepository.triggerRipple(
                     if (upi.isCredit) RippleKind.UPI_CREDIT else RippleKind.UPI_DEBIT
@@ -489,7 +498,7 @@ class IslandNotificationListener : NotificationListenerService(),
                 )
             }
 
-            settings.eventOtp && !isOngoing && actions.otpCode != null -> {
+            settings.categoryOtps && settings.eventOtp && !isOngoing && actions.otpCode != null -> {
                 val code = actions.otpCode
                 IslandStateRepository.pushActivity(
                     IslandActivity(
@@ -502,7 +511,7 @@ class IslandNotificationListener : NotificationListenerService(),
                         notificationKey = sbn.key,
                         autoDismissMs = 20_000L,
                     ),
-                    autoExpand = true,
+                    autoExpand = !nightActive,
                 )
             }
 
@@ -510,6 +519,8 @@ class IslandNotificationListener : NotificationListenerService(),
                 val ratio = (progressValue.toFloat() / progressMax.toFloat()).coerceIn(0f, 1f)
                 val isDelivery = isDeliveryNotification(pkg, title, text)
                 val isDownload = isDownloadNotification(pkg, title, text)
+                if (isDownload && !settings.categoryDownloads) return
+                if (isDelivery && !settings.categoryDeliveryRides) return
                 IslandStateRepository.pushActivity(
                     IslandActivity(
                         id = baseId,
@@ -532,6 +543,7 @@ class IslandNotificationListener : NotificationListenerService(),
             }
 
             isDeliveryNotification(pkg, title, text) && isOngoing -> {
+                if (!settings.categoryDeliveryRides) return
                 IslandStateRepository.pushActivity(
                     IslandActivity(
                         id = baseId,
@@ -556,6 +568,8 @@ class IslandNotificationListener : NotificationListenerService(),
                             categorySafe == Notification.CATEGORY_EVENT ||
                             categorySafe == Notification.CATEGORY_ERROR))
                 ) -> {
+                if (isMessage && !settings.categoryChatMessages) return
+                if (categorySafe == Notification.CATEGORY_ALARM && !settings.categoryTimersAlarms) return
                 val groupSnapshot = if (settings.messageGroupingEnabled && isMessage) {
                     MessageGrouper.recordMessage(pkg, title, fullBody)
                 } else null
@@ -568,6 +582,7 @@ class IslandNotificationListener : NotificationListenerService(),
                     }
                 }
 
+                val isAlarm = categorySafe == Notification.CATEGORY_ALARM
                 IslandStateRepository.pushActivity(
                     IslandActivity(
                         id = targetId,
@@ -583,7 +598,7 @@ class IslandNotificationListener : NotificationListenerService(),
                         quickReplies = if (settings.smartActionsEnabled) actions.quickReplies else emptyList(),
                         autoDismissMs = notifAutoDismissMs,
                     ),
-                    autoExpand = !nightActive && settings.autoExpandNotifications,
+                    autoExpand = if (nightActive) isAlarm else settings.autoExpandNotifications,
                 )
             }
         }

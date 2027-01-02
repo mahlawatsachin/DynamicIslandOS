@@ -34,6 +34,9 @@ object IslandStateRepository {
     @Volatile
     private var commuteLockActive: Boolean = false
 
+    @Volatile
+    private var pinnedPriorityPackages: Set<String> = emptySet()
+
     private val _state = MutableStateFlow<IslandState>(IslandState.Idle)
     val state: StateFlow<IslandState> = _state.asStateFlow()
 
@@ -48,6 +51,9 @@ object IslandStateRepository {
 
     private val _telemetry = MutableStateFlow(TelemetrySnapshot())
     val telemetry: StateFlow<TelemetrySnapshot> = _telemetry.asStateFlow()
+
+    private val _mutedPackages = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val mutedPackages: StateFlow<Map<String, Long>> = _mutedPackages.asStateFlow()
 
     private val ridePackages = setOf(
         "com.google.android.apps.maps",
@@ -69,6 +75,12 @@ object IslandStateRepository {
             if (type == ActivityType.NAVIGATION || ridePackages.contains(activity.packageName)) {
                 return 18
             }
+        }
+        if (type != ActivityType.CALL &&
+            activity.packageName.isNotBlank() &&
+            pinnedPriorityPackages.contains(activity.packageName)
+        ) {
+            return 17
         }
         return when (type) {
             ActivityType.CALL -> 20
@@ -104,6 +116,15 @@ object IslandStateRepository {
         }
     }
 
+    fun setPinnedPriorityPackages(packages: Set<String>) {
+        synchronized(lock) {
+            if (pinnedPriorityPackages != packages) {
+                pinnedPriorityPackages = packages
+                recomputeLocked()
+            }
+        }
+    }
+
     fun updateTelemetry(snapshot: TelemetrySnapshot) {
         _telemetry.value = snapshot
     }
@@ -120,6 +141,7 @@ object IslandStateRepository {
         if (packageName.isBlank()) return
         synchronized(lock) {
             mutedPackagesUntilMs[packageName] = System.currentTimeMillis() + durationMs
+            pruneExpiredMutesLocked()
             val idsToRemove = entries.values
                 .filter { it.activity.packageName == packageName }
                 .map { it.activity.id }
@@ -133,16 +155,51 @@ object IslandStateRepository {
         }
     }
 
+    fun unmutePackage(packageName: String) {
+        if (packageName.isBlank()) return
+        synchronized(lock) {
+            if (mutedPackagesUntilMs.remove(packageName) != null) {
+                _mutedPackages.value = HashMap(mutedPackagesUntilMs)
+            }
+        }
+    }
+
     fun isPackageMuted(packageName: String): Boolean {
         if (packageName.isBlank()) return false
         synchronized(lock) {
             val until = mutedPackagesUntilMs[packageName] ?: return false
             if (System.currentTimeMillis() >= until) {
                 mutedPackagesUntilMs.remove(packageName)
+                _mutedPackages.value = HashMap(mutedPackagesUntilMs)
                 return false
             }
             return true
         }
+    }
+
+    fun remainingMuteMinutes(packageName: String): Int {
+        if (packageName.isBlank()) return 0
+        synchronized(lock) {
+            val until = mutedPackagesUntilMs[packageName] ?: return 0
+            val leftMs = until - System.currentTimeMillis()
+            if (leftMs <= 0L) {
+                mutedPackagesUntilMs.remove(packageName)
+                _mutedPackages.value = HashMap(mutedPackagesUntilMs)
+                return 0
+            }
+            return ((leftMs + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+        }
+    }
+
+    private fun pruneExpiredMutesLocked() {
+        val now = System.currentTimeMillis()
+        val iterator = mutedPackagesUntilMs.entries.iterator()
+        while (iterator.hasNext()) {
+            if (iterator.next().value <= now) {
+                iterator.remove()
+            }
+        }
+        _mutedPackages.value = HashMap(mutedPackagesUntilMs)
     }
 
     fun detachActivity(activity: IslandActivity) {

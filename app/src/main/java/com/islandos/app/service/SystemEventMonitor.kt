@@ -62,8 +62,12 @@ class SystemEventMonitor(private val context: Context) : IslandActionBridge.Flas
     private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent?) {
             val action = intent?.action ?: return
+            if (action == Intent.ACTION_BATTERY_CHANGED) {
+                handleBatteryChanged(intent)
+                return
+            }
+            if (!settings.categorySystemEvents) return
             when (action) {
-                Intent.ACTION_BATTERY_CHANGED -> handleBatteryChanged(intent)
                 Intent.ACTION_POWER_CONNECTED -> handlePowerChanged(connected = true)
                 Intent.ACTION_POWER_DISCONNECTED -> handlePowerChanged(connected = false)
                 AudioManager.RINGER_MODE_CHANGED_ACTION -> handleRingerModeChanged(intent)
@@ -78,7 +82,7 @@ class SystemEventMonitor(private val context: Context) : IslandActionBridge.Flas
 
     private val torchCallback = object : CameraManager.TorchCallback() {
         override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
-            if (!settings.eventFlashlight) return
+            if (!settings.categorySystemEvents || !settings.eventFlashlight) return
             if (!isRearFlashCamera(cameraId)) return
             if (enabled) {
                 activeTorchCameraId = cameraId
@@ -200,22 +204,23 @@ class SystemEventMonitor(private val context: Context) : IslandActionBridge.Flas
 
     fun updateSettings(newSettings: CalibrationSettings) {
         settings = newSettings
-        if (!newSettings.eventFlashlight) {
+        val sysEnabled = newSettings.categorySystemEvents
+        if (!sysEnabled || !newSettings.eventFlashlight) {
             IslandStateRepository.removeActivity(ID_FLASHLIGHT)
         }
-        if (!newSettings.eventBattery) {
+        if (!sysEnabled || !newSettings.eventBattery) {
             IslandStateRepository.removeActivity(ID_BATTERY)
         }
-        if (!newSettings.eventAudioDevices) {
+        if (!sysEnabled || !newSettings.eventAudioDevices) {
             IslandStateRepository.removeActivity(ID_AUDIO_DEVICE)
         }
-        if (!newSettings.eventRingerMode) {
+        if (!sysEnabled || !newSettings.eventRingerMode) {
             IslandStateRepository.removeActivity(ID_RINGER)
         }
-        if (!newSettings.eventVolume) {
+        if (!sysEnabled || !newSettings.eventVolume) {
             IslandStateRepository.removeActivity(ID_VOLUME)
         }
-        if (!newSettings.eventConnectivity) {
+        if (!sysEnabled || !newSettings.eventConnectivity) {
             IslandStateRepository.removeActivity(ID_CONNECTIVITY)
         }
     }
@@ -277,7 +282,7 @@ class SystemEventMonitor(private val context: Context) : IslandActionBridge.Flas
         val pluggedChanged = plugged != lastPluggedState
         lastPluggedState = plugged
 
-        if (!settings.eventBattery) return
+        if (!settings.categorySystemEvents || !settings.eventBattery) return
 
         val telemetrySuffix = if (settings.telemetryChargingEnabled) {
             val snap = IslandStateRepository.telemetry.value

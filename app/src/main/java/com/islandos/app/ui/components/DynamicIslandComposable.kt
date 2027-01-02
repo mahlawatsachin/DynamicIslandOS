@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SpeakerGroup
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VideoCall
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -73,6 +74,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,31 +109,38 @@ object IslandDimensions {
 
     fun expandedHeightFor(type: ActivityType): Dp = when (type) {
         ActivityType.CALL -> 96.dp
-        ActivityType.MEDIA -> 178.dp
-        ActivityType.TIMER -> 112.dp
-        ActivityType.DELIVERY -> 136.dp
+        ActivityType.MEDIA -> 188.dp
+        ActivityType.TIMER -> 114.dp
+        ActivityType.DELIVERY -> 142.dp
         ActivityType.RECORDING -> 108.dp
         ActivityType.OTP -> 112.dp
-        ActivityType.UPI -> 124.dp
-        ActivityType.MEETING -> 128.dp
+        ActivityType.UPI -> 132.dp
+        ActivityType.MEETING -> 134.dp
         ActivityType.THERMAL -> 104.dp
-        ActivityType.BATTERY -> 116.dp
+        ActivityType.BATTERY -> 118.dp
         ActivityType.AUDIO_DEVICE -> 96.dp
         ActivityType.RINGER -> 92.dp
         ActivityType.VOLUME -> 100.dp
         ActivityType.FLASHLIGHT -> 98.dp
         ActivityType.CONNECTIVITY -> 94.dp
-        ActivityType.NAVIGATION -> 118.dp
+        ActivityType.NAVIGATION -> 124.dp
         ActivityType.SPEED -> 104.dp
-        ActivityType.CLIPBOARD -> 132.dp
-        ActivityType.MINDSPACE -> 88.dp
+        ActivityType.CLIPBOARD -> 138.dp
+        ActivityType.MINDSPACE -> 92.dp
         ActivityType.PRIVACY -> 92.dp
-        ActivityType.ALERT -> 148.dp
+        ActivityType.ALERT -> 156.dp
     }
 
     fun expandedHeightFor(type: ActivityType, calibration: CalibrationSettings): Dp =
         (expandedHeightFor(type) + calibration.expandedHeightOffsetDp.dp).coerceAtLeast(80.dp)
 }
+
+private fun tnumStyle(
+    letterSpacingSp: Float = -0.2f,
+): TextStyle = TextStyle(
+    fontFeatureSettings = IslandTokens.TabularNumerals,
+    letterSpacing = letterSpacingSp.sp,
+)
 
 /**
  * Pure Jetpack Compose 4-state `islandcn` Dynamic Island upgraded with:
@@ -463,10 +472,16 @@ private fun CompactContent(
     val nowMs by rememberNowMs(intervalMs = if (activity.type == ActivityType.TIMER || activity.type == ActivityType.CALL || activity.type == ActivityType.RECORDING) 250L else 1_000L)
     val accent = IslandTokens.accentFor(activity, calibration.expandAccentMode)
 
+    val horizontalPad by animateDpAsState(
+        targetValue = if (isSplitPrimary) 9.dp else 11.dp,
+        animationSpec = IslandContainerSpring,
+        label = "cpad",
+    )
+
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = if (isSplitPrimary) 9.dp else 10.dp),
+            .padding(horizontal = horizontalPad.coerceAtLeast(6.dp)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -510,7 +525,7 @@ private fun CompactContent(
                 val progress = timerProgress(activity, nowMs)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (!isSplitPrimary) {
-                        Text(formatActivityTime(activity, nowMs), color = IslandTokens.Orange, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(formatActivityTime(activity, nowMs), color = IslandTokens.Orange, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, style = tnumStyle(-0.3f), maxLines = 1)
                     }
                     IslandProgressRing(progress = progress, color = IslandTokens.Orange, size = 18.dp, strokeWidth = 2.2.dp)
                 }
@@ -520,7 +535,7 @@ private fun CompactContent(
                 val progress = activity.clampedProgress ?: 0.65f
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (!isSplitPrimary && activity.subtitle.isNotBlank()) {
-                        Text(activity.subtitle.take(8), color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(activity.subtitle.take(8), color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, style = tnumStyle(-0.2f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     IslandProgressRing(progress = progress, color = accent, size = 18.dp, strokeWidth = 2.2.dp)
                 }
@@ -530,17 +545,17 @@ private fun CompactContent(
                 if (activity.isIncomingCall) {
                     IslandLevelMeter(active = true, color = IslandTokens.CallGreen, barCount = 3, height = 13.dp)
                 } else {
-                    Text(formatActivityTime(activity, nowMs), color = IslandTokens.TalkGreen, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(formatActivityTime(activity, nowMs), color = IslandTokens.TalkGreen, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, style = tnumStyle(-0.3f), maxLines = 1)
                 }
             }
 
-            ActivityType.RECORDING -> Text(formatActivityTime(activity, nowMs), color = IslandTokens.InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            ActivityType.RECORDING -> Text(formatActivityTime(activity, nowMs), color = IslandTokens.InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, style = tnumStyle(-0.3f), maxLines = 1)
 
             ActivityType.BATTERY -> {
                 val progress = activity.clampedProgress ?: 0.5f
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (!isSplitPrimary) {
-                        Text(activity.title, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(activity.title, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, style = tnumStyle(-0.3f), maxLines = 1)
                     }
                     IslandProgressRing(progress = progress, color = accent, size = 18.dp, strokeWidth = 2.4.dp)
                 }
@@ -551,6 +566,7 @@ private fun CompactContent(
                 color = accent,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
+                style = tnumStyle(-0.3f),
                 maxLines = 1,
             )
 
@@ -560,19 +576,20 @@ private fun CompactContent(
                 fontSize = 13.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
+                style = tnumStyle(0.8f),
                 maxLines = 1,
             )
 
-            ActivityType.MEETING -> Text(if (isSplitPrimary) "Meet" else "Join", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            ActivityType.THERMAL -> Text(activity.title, color = IslandTokens.Red, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            ActivityType.SPEED -> Text(activity.title, color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            ActivityType.MEETING -> Text(if (isSplitPrimary) "Meet" else "Join", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.1).sp, maxLines = 1)
+            ActivityType.THERMAL -> Text(activity.title, color = IslandTokens.Red, fontSize = 12.sp, fontWeight = FontWeight.Bold, style = tnumStyle(-0.2f), maxLines = 1)
+            ActivityType.SPEED -> Text(activity.title, color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, style = tnumStyle(-0.3f), maxLines = 1)
             ActivityType.CLIPBOARD -> Text(if (activity.url != null) "Link" else "Copied", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            ActivityType.MINDSPACE -> Text("Saved ✓", color = IslandTokens.Lagoon, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            ActivityType.MINDSPACE -> Text("Saved ✓", color = IslandTokens.Lagoon, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.1).sp, maxLines = 1)
             ActivityType.PRIVACY -> Text(activity.title.take(10), color = accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
 
             ActivityType.RINGER, ActivityType.FLASHLIGHT, ActivityType.CONNECTIVITY -> {
                 val label = if (activity.type == ActivityType.FLASHLIGHT) "ON" else activity.title.take(10)
-                Text(label, color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(label, color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
             ActivityType.AUDIO_DEVICE -> {
@@ -588,19 +605,19 @@ private fun CompactContent(
                     if (!isSplitPrimary) {
                         IslandLinearProgress(progress = activity.clampedProgress ?: 0f, color = accent, height = 4.dp, modifier = Modifier.width(38.dp))
                     }
-                    Text(activity.title, color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(activity.title, color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, style = tnumStyle(-0.2f), maxLines = 1)
                 }
             }
 
             ActivityType.NAVIGATION -> {
                 val navLabel = activity.navDistance ?: activity.navEta ?: "NAV"
-                Text(if (isSplitPrimary) navLabel.take(6) else navLabel.take(10), color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (isSplitPrimary) navLabel.take(6) else navLabel.take(10), color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, style = tnumStyle(-0.2f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
             ActivityType.ALERT -> {
                 if (!isSplitPrimary) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(activity.title.take(8), color = IslandTokens.InkPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(activity.title.take(8), color = IslandTokens.InkPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (activity.groupCount > 1) {
                             Box(
                                 modifier = Modifier
@@ -608,7 +625,7 @@ private fun CompactContent(
                                     .background(accent.copy(alpha = 0.25f))
                                     .padding(horizontal = 5.dp, vertical = 1.dp),
                             ) {
-                                Text("+${activity.groupCount}", color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text("+${activity.groupCount}", color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, style = tnumStyle(0f))
                             }
                         }
                     }
@@ -762,9 +779,10 @@ private fun ExpandedCallCard(
                 color = if (activity.isIncomingCall) IslandTokens.InkSecondary else IslandTokens.TalkGreen,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
+                style = tnumStyle(-0.2f),
                 maxLines = 1,
             )
-            Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         RoundActionButton(Icons.Rounded.CallEnd, activity.declineLabel, IslandTokens.CallRed, Color.White, 46.dp, onDecline)
         if (activity.isIncomingCall) {
@@ -792,16 +810,16 @@ private fun ExpandedMediaCard(
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
         Row(modifier = Modifier.fillMaxWidth().padding(end = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ActivityArtworkBadge(activity = activity, size = 50.dp, cornerRadius = 12.dp, iconSize = 24.dp, accentOverride = accent, modifier = Modifier.clickable(onClick = onOpen))
+            ActivityArtworkBadge(activity = activity, size = 50.dp, cornerRadius = 13.dp, iconSize = 24.dp, accentOverride = accent, modifier = Modifier.clickable(onClick = onOpen))
             Column(modifier = Modifier.weight(1f).clickable(onClick = onOpen), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(activity.subtitle.ifBlank { "Playing" }, color = IslandTokens.InkSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(activity.subtitle.ifBlank { "Playing" }, color = IslandTokens.InkSecondary, fontSize = 12.sp, letterSpacing = (-0.1).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IslandLevelMeter(active = activity.isPlaying, color = accent, barCount = 5, barWidth = 3.dp, barGap = 2.dp, height = 18.dp)
         }
 
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(formatClockMs(if (dragging && duration > 0L) (dragFraction * duration).toLong() else activity.positionMs), color = IslandTokens.InkTertiary, fontSize = 10.sp)
+            Text(formatClockMs(if (dragging && duration > 0L) (dragFraction * duration).toLong() else activity.positionMs), color = IslandTokens.InkTertiary, fontSize = 10.sp, style = tnumStyle(0f))
             Slider(
                 value = displayFraction.coerceIn(0f, 1f),
                 onValueChange = {
@@ -813,10 +831,12 @@ private fun ExpandedMediaCard(
                     dragging = false
                 },
                 colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = IslandTokens.Track),
-                modifier = Modifier.weight(1f).height(24.dp),
+                modifier = Modifier.weight(1f).height(22.dp),
             )
-            Text(if (duration > 0L) formatClockMs(duration) else "--:--", color = IslandTokens.InkTertiary, fontSize = 10.sp)
+            Text(if (duration > 0L) formatClockMs(duration) else "--:--", color = IslandTokens.InkTertiary, fontSize = 10.sp, style = tnumStyle(0f))
         }
+
+        HorizontalDivider(thickness = 1.dp, color = IslandTokens.DividerSubtle)
 
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             RoundActionButton(Icons.Rounded.Close, "Dismiss media", IslandTokens.Fill, IslandTokens.InkSecondary, 34.dp, onDismiss)
@@ -838,8 +858,8 @@ private fun ExpandedTimerCard(activity: IslandActivity, nowMs: Long, onDismiss: 
             Icon(iconForActivity(ActivityType.TIMER), null, tint = IslandTokens.Orange, modifier = Modifier.size(22.dp))
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(activity.title, color = IslandTokens.InkSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(formatActivityTime(activity, nowMs), color = IslandTokens.Orange, fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp, maxLines = 1)
+            Text(activity.title, color = IslandTokens.InkSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.1).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(formatActivityTime(activity, nowMs), color = IslandTokens.Orange, fontSize = 32.sp, fontWeight = FontWeight.Bold, style = tnumStyle(-0.8f), maxLines = 1)
         }
         RoundActionButton(Icons.Rounded.Close, "Dismiss timer", IslandTokens.Orange.copy(alpha = 0.22f), IslandTokens.Orange, 44.dp, onDismiss)
     }
@@ -860,17 +880,18 @@ private fun ExpandedDeliveryCard(
         Row(modifier = Modifier.fillMaxWidth().padding(end = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ActivityArtworkBadge(activity = activity, size = 44.dp, cornerRadius = 14.dp, iconSize = 22.dp, accentOverride = accent, modifier = Modifier.clickable(onClick = onOpen))
             Column(modifier = Modifier.weight(1f).clickable(onClick = onOpen), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(activity.subtitle.ifBlank { "On the way" }, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(activity.subtitle.ifBlank { "On the way" }, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Medium, style = tnumStyle(-0.1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             RoundActionButton(Icons.Rounded.Close, "Dismiss delivery", IslandTokens.Fill, IslandTokens.InkSecondary, 32.dp, onDismiss)
         }
         IslandLinearProgress(progress = progress, color = accent, height = 5.dp, modifier = Modifier.fillMaxWidth())
+        HorizontalDivider(thickness = 1.dp, color = IslandTokens.DividerSubtle)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!activity.trackingId.isNullOrBlank()) {
                 MiniActionPill("Copy ${activity.trackingId.take(10)}", Icons.Rounded.ContentCopy, accent, onCopyTracking)
             } else {
-                Text("${(progress * 100).toInt()}% complete", color = IslandTokens.InkTertiary, fontSize = 11.sp)
+                Text("${(progress * 100).toInt()}% complete", color = IslandTokens.InkTertiary, fontSize = 11.sp, style = tnumStyle(0f))
             }
             Spacer(modifier = Modifier.weight(1f))
             if (mindSpaceEnabled) {
@@ -892,13 +913,21 @@ private fun ExpandedUpiCard(
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ActivityArtworkBadge(activity = activity, size = 46.dp, cornerRadius = 23.dp, iconSize = 24.dp, accentOverride = accent)
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(activity.upiAmount ?: activity.title, color = accent, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                Text(activity.subtitle, color = IslandTokens.InkSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(activity.upiAmount ?: activity.title, color = accent, fontSize = 24.sp, fontWeight = FontWeight.Bold, style = tnumStyle(-0.6f), maxLines = 1)
+                Text(activity.subtitle, color = IslandTokens.InkSecondary, fontSize = 12.sp, letterSpacing = (-0.1).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             RoundActionButton(Icons.Rounded.Close, "Dismiss UPI", IslandTokens.Fill, IslandTokens.InkSecondary, 34.dp, onDismiss)
         }
         if (mindSpaceEnabled) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            HorizontalDivider(thickness = 1.dp, color = IslandTokens.DividerSubtle)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (activity.statusTag == "debit") "UPI Debit" else "UPI Credit",
+                    color = IslandTokens.InkTertiary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.2.sp,
+                )
                 MiniActionPill("Save to Bills & Receipts", Icons.Rounded.AutoAwesome, IslandTokens.Lagoon, onSaveMindSpace)
             }
         }
@@ -918,11 +947,12 @@ private fun ExpandedMeetingCard(
         Row(modifier = Modifier.fillMaxWidth().padding(end = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ActivityArtworkBadge(activity = activity, size = 44.dp, cornerRadius = 14.dp, iconSize = 22.dp, accentOverride = accent)
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(activity.subtitle, color = IslandTokens.InkSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(activity.subtitle, color = IslandTokens.InkSecondary, fontSize = 12.sp, letterSpacing = (-0.1).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             RoundActionButton(Icons.Rounded.Close, "Dismiss meeting", IslandTokens.Fill, IslandTokens.InkSecondary, 32.dp, onDismiss)
         }
+        HorizontalDivider(thickness = 1.dp, color = IslandTokens.DividerSubtle)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             MiniActionPill("Join Meeting", Icons.Rounded.VideoCall, accent, onJoin, filled = true)
             Spacer(modifier = Modifier.weight(1f))
@@ -949,11 +979,12 @@ private fun ExpandedClipboardCard(
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             ActivityArtworkBadge(activity = activity, size = 40.dp, cornerRadius = 12.dp, iconSize = 20.dp, accentOverride = accent)
             Column(modifier = Modifier.weight(1f)) {
-                Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp, maxLines = 1)
                 Text(activity.subtitle, color = IslandTokens.InkSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             RoundActionButton(Icons.Rounded.Close, "Dismiss", IslandTokens.Fill, IslandTokens.InkSecondary, 32.dp, onDismiss)
         }
+        HorizontalDivider(thickness = 1.dp, color = IslandTokens.DividerSubtle)
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!activity.url.isNullOrBlank()) {
                 MiniActionPill("Open Link", Icons.Rounded.OpenInBrowser, accent, { onOpenUrl(activity.url) }, filled = true)
@@ -970,9 +1001,18 @@ private fun ExpandedClipboardCard(
 @Composable
 private fun ExpandedMindSpaceConfirmCard(activity: IslandActivity) {
     Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        ActivityArtworkBadge(activity = activity, size = 44.dp, cornerRadius = 22.dp, iconSize = 22.dp, accentOverride = IslandTokens.Lagoon)
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(IslandTokens.Lagoon.copy(alpha = 0.16f))
+                .border(1.dp, IslandTokens.Lagoon.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = IslandTokens.Lagoon, modifier = Modifier.size(22.dp))
+        }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(activity.title, color = IslandTokens.Lagoon, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(activity.title, color = IslandTokens.Lagoon, fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp, maxLines = 1)
             Text(activity.subtitle, color = IslandTokens.InkSecondary, fontSize = 12.sp, maxLines = 1)
         }
     }
@@ -986,8 +1026,8 @@ private fun ExpandedRecordingCard(activity: IslandActivity, nowMs: Long, onStop:
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(formatActivityTime(activity, nowMs), color = IslandTokens.Red, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(formatActivityTime(activity, nowMs), color = IslandTokens.Red, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, style = tnumStyle(-0.2f))
             }
             IslandLevelMeter(active = true, color = IslandTokens.Red, barCount = 12, barWidth = 3.dp, barGap = 3.dp, height = 18.dp)
         }
@@ -1009,22 +1049,40 @@ private fun ExpandedAlertCard(
 ) {
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
         Row(modifier = Modifier.fillMaxWidth().padding(end = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ActivityArtworkBadge(activity = activity, size = 42.dp, cornerRadius = 13.dp, iconSize = 20.dp, accentOverride = accent, modifier = Modifier.clickable(onClick = onOpen))
-            Column(modifier = Modifier.weight(1f).clickable(onClick = onOpen), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(accent.copy(alpha = 0.16f))
+                    .border(1.dp, accent.copy(alpha = 0.30f), RoundedCornerShape(13.dp))
+                    .clickable(onClick = onOpen),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(iconForActivity(activity), contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+            }
+            Column(modifier = Modifier.weight(1f).clickable(onClick = onOpen), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (activity.groupCount > 1) {
-                        Box(modifier = Modifier.clip(CircleShape).background(accent.copy(alpha = 0.22f)).padding(horizontal = 6.dp, vertical = 1.dp)) {
-                            Text("+${activity.groupCount} msgs", color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(accent.copy(alpha = 0.22f))
+                                .border(1.dp, accent.copy(alpha = 0.38f), CircleShape)
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                        ) {
+                            Text("+${activity.groupCount} msgs", color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, style = tnumStyle(0f))
                         }
                     }
                 }
                 if (activity.subtitle.isNotBlank()) {
-                    Text(activity.subtitle, color = IslandTokens.InkSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(activity.subtitle, color = IslandTokens.InkSecondary, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             RoundActionButton(Icons.Rounded.Close, "Dismiss alert", IslandTokens.Fill, IslandTokens.InkSecondary, 32.dp, onDismiss)
         }
+
+        HorizontalDivider(thickness = 1.dp, color = IslandTokens.DividerSubtle)
 
         // Contextual Quick Replies, Tracking/PNR, Mute 1h, MindSpace Save
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1050,7 +1108,7 @@ private fun ExpandedOtpCard(activity: IslandActivity, onCopy: () -> Unit, onDism
         ActivityArtworkBadge(activity = activity, size = 46.dp, cornerRadius = 14.dp, iconSize = 22.dp)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(activity.subtitle.ifBlank { "Verification code" }, color = IslandTokens.InkSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(activity.otpCode ?: activity.title, color = IslandTokens.Lagoon, fontSize = 26.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, letterSpacing = 2.sp, maxLines = 1)
+            Text(activity.otpCode ?: activity.title, color = IslandTokens.Lagoon, fontSize = 26.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, style = tnumStyle(2f), maxLines = 1)
         }
         MiniActionPill("Copy", Icons.Rounded.ContentCopy, IslandTokens.Lagoon, onCopy, filled = true)
         RoundActionButton(Icons.Rounded.Close, "Dismiss OTP", IslandTokens.Fill, IslandTokens.InkSecondary, 34.dp, onDismiss)
@@ -1067,8 +1125,8 @@ private fun ExpandedBatteryCard(activity: IslandActivity, onDismiss: () -> Unit)
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(activity.title, color = accent, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                Text(activity.subtitle, color = IslandTokens.InkSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 3.dp))
+                Text(activity.title, color = accent, fontSize = 26.sp, fontWeight = FontWeight.Bold, style = tnumStyle(-0.6f), maxLines = 1)
+                Text(activity.subtitle, color = IslandTokens.InkSecondary, fontSize = 12.sp, style = tnumStyle(-0.1f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 3.dp))
             }
             IslandLinearProgress(progress = progress, color = accent, height = 5.dp, modifier = Modifier.fillMaxWidth())
         }
@@ -1081,7 +1139,7 @@ private fun ExpandedFlashlightCard(activity: IslandActivity, onTurnOff: () -> Un
     Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         ActivityArtworkBadge(activity = activity, size = 46.dp, cornerRadius = 23.dp, iconSize = 22.dp)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(activity.title, color = IslandTokens.Yellow, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(activity.title, color = IslandTokens.Yellow, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp, maxLines = 1)
             Text(activity.subtitle.ifBlank { "Rear torch active" }, color = IslandTokens.InkSecondary, fontSize = 13.sp, maxLines = 1)
         }
         MiniActionPill("Off", Icons.Rounded.PowerSettingsNew, IslandTokens.Yellow, onTurnOff, filled = true)
@@ -1098,13 +1156,13 @@ private fun ExpandedSystemEventCard(
     Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         ActivityArtworkBadge(activity = activity, size = 46.dp, cornerRadius = 23.dp, iconSize = 22.dp, accentOverride = accentOverride)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, style = tnumStyle(-0.2f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (activity.type == ActivityType.VOLUME && activity.clampedProgress != null) {
                 IslandLinearProgress(progress = activity.clampedProgress ?: 0f, color = accent, height = 5.dp, modifier = Modifier.fillMaxWidth())
             } else if (!activity.telemetryText.isNullOrBlank()) {
-                Text(activity.telemetryText, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                Text(activity.telemetryText, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium, style = tnumStyle(-0.1f), maxLines = 1)
             } else if (activity.subtitle.isNotBlank()) {
-                Text(activity.subtitle, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(activity.subtitle, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium, style = tnumStyle(-0.1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         RoundActionButton(Icons.Rounded.Close, "Dismiss", IslandTokens.Fill, IslandTokens.InkSecondary, 34.dp, onDismiss)
@@ -1126,13 +1184,14 @@ private fun ExpandedNavigationCard(
                 Icon(iconForActivity(activity), contentDescription = activity.statusTag ?: "Navigation", tint = accent, modifier = Modifier.size(28.dp))
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, style = tnumStyle(-0.3f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (activity.subtitle.isNotBlank()) {
                     Text(activity.subtitle, color = IslandTokens.InkSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             RoundActionButton(Icons.Rounded.Close, "Dismiss navigation", IslandTokens.Fill, IslandTokens.InkSecondary, 34.dp, onDismiss)
         }
+        HorizontalDivider(thickness = 1.dp, color = IslandTokens.DividerSubtle)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             MiniActionPill(activity.navEta ?: activity.navDistance ?: "Live route", Icons.AutoMirrored.Rounded.OpenInNew, accent, onOpen)
             if (mindSpaceEnabled) {

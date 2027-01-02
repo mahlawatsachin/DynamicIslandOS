@@ -1,9 +1,7 @@
 package com.islandos.app.intelligence
 
 import android.app.Notification
-import com.islandos.app.data.IslandStateRepository
 import com.islandos.app.model.CalibrationSettings
-import com.islandos.app.model.FilterMode
 
 /**
  * Fast, pre-compiled on-device notification scoring & spam filter.
@@ -55,19 +53,13 @@ object NoiseShield {
     )
 
     /**
-     * Checks per-app Allowlist/Blocklist rules and adaptive 1-hour mute state.
+     * Checks per-app Blacklist/Whitelist rules and adaptive 1-hour mute state via [FilterManager].
      */
-    fun isPackageAllowed(packageName: String, settings: CalibrationSettings): Boolean {
-        if (IslandStateRepository.isPackageMuted(packageName)) return false
-        return when (settings.appFilterMode) {
-            FilterMode.OFF -> true
-            FilterMode.WHITELIST -> settings.filteredPackages.contains(packageName)
-            FilterMode.BLACKLIST -> !settings.filteredPackages.contains(packageName)
-        }
-    }
+    fun isPackageAllowed(packageName: String, settings: CalibrationSettings): Boolean =
+        FilterManager.isPackageAllowed(packageName, settings)
 
     /**
-     * Evaluates a notification using pre-compiled regexes and category signals.
+     * Evaluates a notification using pre-compiled regexes, custom keyword rules, and category signals.
      */
     fun evaluate(
         packageName: String,
@@ -78,7 +70,7 @@ object NoiseShield {
         settings: CalibrationSettings,
     ): Evaluation {
         // Explicit per-app filter or temporary 1h mute always wins.
-        if (!isPackageAllowed(packageName, settings)) {
+        if (!FilterManager.isPackageAllowed(packageName, settings)) {
             return Evaluation(score = -100, verdict = Verdict.BLOCK, reason = "Filtered or muted app")
         }
 
@@ -91,6 +83,17 @@ object NoiseShield {
         }
 
         val combined = "$title $text"
+
+        // Custom Always-Allow keywords take precedence over spam/block rules.
+        if (FilterManager.matchesAllowedKeyword(combined, settings)) {
+            return Evaluation(score = 92, verdict = Verdict.HIGH_PRIORITY, reason = "Custom allow keyword")
+        }
+
+        // Custom Block keywords immediately drop & count against Blocked today.
+        if (FilterManager.matchesBlockedKeyword(combined, settings)) {
+            return Evaluation(score = -80, verdict = Verdict.BLOCK, reason = "Custom block keyword")
+        }
+
         val isHighSignalMatch = HIGH_SIGNAL_REGEX.containsMatchIn(combined)
         val isSpamMatch = SPAM_REGEX.containsMatchIn(combined)
 

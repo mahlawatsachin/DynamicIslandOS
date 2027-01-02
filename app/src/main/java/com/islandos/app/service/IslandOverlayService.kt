@@ -1,16 +1,20 @@
 package com.islandos.app.service
 
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
@@ -44,6 +48,7 @@ import com.islandos.app.extras.MicroTelemetryChip
 import com.islandos.app.extras.TelemetryMonitor
 import com.islandos.app.extras.TopEdgeProgressBar
 import com.islandos.app.intelligence.ContextMonitor
+import com.islandos.app.intelligence.FilterManager
 import com.islandos.app.model.ActivityType
 import com.islandos.app.model.CalibrationSettings
 import com.islandos.app.model.IslandActivity
@@ -78,6 +83,8 @@ class IslandOverlayService : LifecycleService() {
     private lateinit var serviceLifecycleOwner: ServiceLifecycleOwner
     private lateinit var systemEventMonitor: SystemEventMonitor
     private lateinit var telemetryMonitor: TelemetryMonitor
+    private var keyguardManager: KeyguardManager? = null
+    private var powerManager: PowerManager? = null
 
     private var overlayView: ComposeView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
@@ -89,11 +96,24 @@ class IslandOverlayService : LifecycleService() {
     private var latestCalibration: CalibrationSettings = CalibrationSettings.DEFAULT
     private var latestState: IslandState = IslandState.Idle
     private var isLandscape = false
+    private var isCameraActive = false
+    private var isLockscreen = false
+    private var isAodOrScreenOff = false
+    private var screenReceiverRegistered = false
     private var shrinkJob: Job? = null
+
+    private val screenStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refreshScreenFlags()
+            updateAutoHideVisibility()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
         calibrationStore = CalibrationStore(applicationContext)
         systemEventMonitor = SystemEventMonitor(applicationContext)
         telemetryMonitor = TelemetryMonitor(applicationContext)
@@ -101,6 +121,7 @@ class IslandOverlayService : LifecycleService() {
         serviceLifecycleOwner.onCreate()
 
         isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        refreshScreenFlags()
 
         if (!startAsForeground()) {
             _isRunning.value = false
@@ -120,6 +141,7 @@ class IslandOverlayService : LifecycleService() {
         serviceLifecycleOwner.onStart()
         systemEventMonitor.start(latestCalibration)
         telemetryMonitor.start(latestCalibration)
+        registerScreenReceiver()
         _isRunning.value = true
 
         lifecycleScope.launch {
@@ -133,10 +155,20 @@ class IslandOverlayService : LifecycleService() {
                 latestState = state
                 latestCalibration = calibration
                 IslandStateRepository.setCommuteLockEnabled(calibration.commuteLockEnabled)
+                IslandStateRepository.setPinnedPriorityPackages(calibration.pinnedPriorityPackages)
                 systemEventMonitor.updateSettings(calibration)
                 telemetryMonitor.updateSettings(calibration)
-                updateLandscapeVisibility()
+                updateAutoHideVisibility()
                 applyWindowBounds(state = state, calibration = calibration, animateShrink = stateChanged)
+            }
+        }
+
+        lifecycleScope.launch {
+            IslandStateRepository.telemetry.collect { snapshot ->
+                if (snapshot.isCameraActive != isCameraActive) {
+                    isCameraActive = snapshot.isCameraActive
+                    updateAutoHideVisibility()
+                }
             }
         }
 
@@ -163,7 +195,7 @@ class IslandOverlayService : LifecycleService() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
-        updateLandscapeVisibility()
+        updateAutoHideVisibility()
         applyWindowBounds(
             state = latestState,
             calibration = latestCalibration,
@@ -173,6 +205,10 @@ class IslandOverlayService : LifecycleService() {
 
     override fun onDestroy() {
         shrinkJob?.cancel()
+        if (screenReceiverRegistered) {
+            runCatching { unregisterReceiver(screenStateReceiver) }
+            screenReceiverRegistered = false
+        }
         if (::systemEventMonitor.isInitialized) systemEventMonitor.stop()
         if (::telemetryMonitor.isInitialized) telemetryMonitor.stop()
         removeFloatingChip()
@@ -184,12 +220,39 @@ class IslandOverlayService : LifecycleService() {
         super.onDestroy()
     }
 
-    private fun updateLandscapeVisibility() {
-        val hide = isLandscape && latestCalibration.fullscreenAutoHide &&
-            latestState !is IslandState.Expanded
-        val visibility = if (hide) View.GONE else View.VISIBLE
-        overlayView?.visibility = visibility
-        edgeOverlayView?.visibility = if (isLandscape && latestCalibration.fullscreenAutoHide) View.GONE else View.VISIBLE
+    private fun registerScreenReceiver() {
+        if (screenReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(this, screenStateReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            screenReceiverRegistered = true
+        }
+    }
+
+    private fun refreshScreenFlags() {
+        isLockscreen = runCatching { keyguardManager?.isKeyguardLocked == true }.getOrDefault(false)
+        isAodOrScreenOff = runCatching { powerManager?.isInteractive == false }.getOrDefault(false)
+    }
+
+    private fun updateAutoHideVisibility() {
+        val autoHide = FilterManager.shouldAutoHide(
+            isLandscape = isLandscape,
+            isCameraActive = isCameraActive,
+            isLockscreen = isLockscreen,
+            isAodOrScreenOff = isAodOrScreenOff,
+            settings = latestCalibration,
+        )
+        val allowExpandedOverride = isLandscape && !isCameraActive && !isLockscreen && !isAodOrScreenOff &&
+            latestState is IslandState.Expanded
+        val hideOverlay = autoHide && !allowExpandedOverride
+        val overlayVisibility = if (hideOverlay) View.GONE else View.VISIBLE
+        overlayView?.visibility = overlayVisibility
+        edgeOverlayView?.visibility = if (autoHide) View.GONE else View.VISIBLE
+        floatingChipView?.visibility = overlayVisibility
     }
 
     private fun startAsForeground(): Boolean = runCatching {

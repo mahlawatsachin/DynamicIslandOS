@@ -4,7 +4,6 @@ import com.islandos.app.data.IslandStateRepository
 import com.islandos.app.model.ActivityType
 import com.islandos.app.model.CalibrationSettings
 import com.islandos.app.model.IslandActivity
-import java.util.Calendar
 
 /**
  * Context-aware intelligence helpers:
@@ -41,18 +40,6 @@ object ContextMonitor {
         )
     }
 
-    fun isNightWindowActive(settings: CalibrationSettings): Boolean {
-        if (!settings.sleepModeEnabled) return false
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val start = settings.sleepStartHour.coerceIn(0, 23)
-        val end = settings.sleepEndHour.coerceIn(0, 23)
-        return if (start == end) {
-            false
-        } else if (start < end) {
-            hour in start until end
-        } else {
-            // Wraps past midnight (e.g. 23 -> 7)
-            hour >= start || hour < end
-        }
-    }
+    fun isNightWindowActive(settings: CalibrationSettings): Boolean =
+        FilterManager.isInQuietHours(settings)
 }

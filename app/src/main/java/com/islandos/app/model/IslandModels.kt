@@ -230,9 +230,24 @@ data class CalibrationSettings(
     val commuteLockEnabled: Boolean = false,
     val sleepModeEnabled: Boolean = true,
     val sleepStartHour: Int = 23,
+    val sleepStartMinute: Int = 0,
     val sleepEndHour: Int = 7,
-    val appFilterMode: FilterMode = FilterMode.OFF,
+    val sleepEndMinute: Int = 0,
+    val appFilterMode: FilterMode = FilterMode.BLACKLIST,
     val filteredPackages: Set<String> = emptySet(),
+    val pinnedPriorityPackages: Set<String> = emptySet(),
+    val blockedKeywords: Set<String> = emptySet(),
+    val allowedKeywords: Set<String> = emptySet(),
+    // Smart Category Toggles
+    val categoryCalls: Boolean = true,
+    val categoryMedia: Boolean = true,
+    val categoryTimersAlarms: Boolean = true,
+    val categoryChatMessages: Boolean = true,
+    val categoryUpiBank: Boolean = true,
+    val categoryOtps: Boolean = true,
+    val categoryDeliveryRides: Boolean = true,
+    val categoryDownloads: Boolean = true,
+    val categorySystemEvents: Boolean = true,
     val blockedTodayCount: Int = 0,
     val blockedTodayDate: String = "",
     // Ripple & Visual Effects
@@ -241,8 +256,11 @@ data class CalibrationSettings(
     val burnInProtectionEnabled: Boolean = true,
     val autoDimEnabled: Boolean = true,
     val frostedBlurEnabled: Boolean = true,
-    // Pro Extras & Out-of-Notch
+    // Pro Extras & Out-of-Notch / Auto-Hide Rules
     val fullscreenAutoHide: Boolean = true,
+    val autoHideCameraApp: Boolean = false,
+    val autoHideLockscreen: Boolean = false,
+    val autoHideAod: Boolean = false,
     val idleSingleTap: IdleCutoutShortcut = IdleCutoutShortcut.OPEN_APP,
     val idleDoubleTap: IdleCutoutShortcut = IdleCutoutShortcut.TOGGLE_TORCH,
     val idleLongPress: IdleCutoutShortcut = IdleCutoutShortcut.QUICK_DROP,
@@ -264,4 +282,19 @@ data class CalibrationSettings(
     companion object {
         val DEFAULT = CalibrationSettings()
     }
+}
+
+/**
+ * Granular smart notification categories managed on the Filters & Rules screen.
+ */
+enum class SmartCategory(val label: String, val subtitle: String) {
+    CALLS("Calls", "Incoming & ongoing phone or VoIP calls"),
+    MEDIA("Media", "Active music, video & podcast sessions"),
+    TIMERS_ALARMS("Timers & Alarms", "Countdowns, stopwatches & alarm rings"),
+    CHAT_MESSAGES("Chat Messages", "Messaging & social reply alerts"),
+    UPI_BANK("UPI & Bank Alerts", "INR credit/debit transaction flashes"),
+    OTPS("OTPs", "One-time passwords with Quick Copy"),
+    DELIVERY_RIDES("Delivery & Rides", "Food, parcel ETAs & ride tracking"),
+    DOWNLOADS("Downloads", "Progress bars for active downloads"),
+    SYSTEM_EVENTS("System Events", "Charging, BT, ringer, torch & network"),
 }

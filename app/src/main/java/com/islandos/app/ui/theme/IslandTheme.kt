@@ -19,6 +19,8 @@ object IslandTokens {
     val SurfaceElevated = Color(0xFF141417)
     val FrostedBorder = Color.White.copy(alpha = 0.12f)
     val FrostedBorderStrong = Color.White.copy(alpha = 0.20f)
+    val DividerSubtle = Color.White.copy(alpha = 0.08f)
+    const val TabularNumerals = "tnum"
 
     // Accents tuned for AA contrast on pure OLED black
     val Lagoon = Color(0xFF46F0C6)
