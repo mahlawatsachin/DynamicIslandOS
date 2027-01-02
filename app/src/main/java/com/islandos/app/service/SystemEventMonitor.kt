@@ -18,9 +18,11 @@ import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import com.islandos.app.data.IslandStateRepository
+import com.islandos.app.intelligence.ContextMonitor
 import com.islandos.app.model.ActivityType
 import com.islandos.app.model.CalibrationSettings
 import com.islandos.app.model.IslandActivity
+import com.islandos.app.model.RippleKind
 
 /**
  * Monitors native Android system events — charging/battery, Bluetooth & wired audio,
@@ -236,6 +238,17 @@ class SystemEventMonitor(private val context: Context) : IslandActionBridge.Flas
         activeTorchCameraId = null
     }
 
+    override fun toggleTorch() {
+        val camId = activeTorchCameraId ?: findRearFlashCameraId() ?: return
+        val nextOn = activeTorchCameraId == null
+        runCatching {
+            cameraManager?.setTorchMode(camId, nextOn)
+        }
+        if (!nextOn) {
+            activeTorchCameraId = null
+        }
+    }
+
     // --- Event Handlers ---
 
     private fun handleBatteryChanged(intent: Intent) {
@@ -244,6 +257,7 @@ class SystemEventMonitor(private val context: Context) : IslandActionBridge.Flas
         val pct = ((level * 100f) / scale.toFloat()).toInt().coerceIn(0, 100)
         val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
         val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+        val tempC = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f
         val isCharging = plugged != 0 || status == BatteryManager.BATTERY_STATUS_CHARGING
         val isFull = status == BatteryManager.BATTERY_STATUS_FULL || (isCharging && pct >= 100)
 
@@ -255,10 +269,24 @@ class SystemEventMonitor(private val context: Context) : IslandActionBridge.Flas
             return
         }
 
+        // Throttled thermal warning (>= 42.0°C, 10-min cooldown)
+        if (tempC > 0f) {
+            ContextMonitor.checkThermal(tempC, settings)
+        }
+
         val pluggedChanged = plugged != lastPluggedState
         lastPluggedState = plugged
 
         if (!settings.eventBattery) return
+
+        val telemetrySuffix = if (settings.telemetryChargingEnabled) {
+            val snap = IslandStateRepository.telemetry.value
+            val parts = buildList {
+                if (snap.batteryWatts >= 1f) add("%.1fW".format(snap.batteryWatts))
+                if (tempC > 0f) add("%.1f°C".format(tempC))
+            }
+            if (parts.isNotEmpty()) " · ${parts.joinToString(" · ")}" else ""
+        } else ""
 
         when {
             pluggedChanged && plugged != 0 -> {
@@ -270,14 +298,16 @@ class SystemEventMonitor(private val context: Context) : IslandActionBridge.Flas
                     BatteryManager.BATTERY_PLUGGED_WIRELESS -> "Wireless charging"
                     else -> "Charging"
                 }
+                IslandStateRepository.triggerRipple(RippleKind.CHARGING)
                 IslandStateRepository.pushActivity(
                     IslandActivity(
                         id = ID_BATTERY,
                         type = ActivityType.BATTERY,
                         title = "$pct%",
-                        subtitle = mode,
+                        subtitle = "$mode$telemetrySuffix",
                         progress = pct / 100f,
                         statusTag = "charging",
+                        telemetryText = telemetrySuffix.removePrefix(" · ").ifBlank { null },
                         autoDismissMs = 4_500L,
                     )
                 )

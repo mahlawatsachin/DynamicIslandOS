@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AirplanemodeActive
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryFull
@@ -29,6 +30,9 @@ import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothDisabled
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.CurrencyRupee
+import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.ForkRight
@@ -43,7 +47,9 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.RoundaboutRight
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Straight
+import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TurnLeft
 import androidx.compose.material.icons.rounded.TurnRight
@@ -51,6 +57,7 @@ import androidx.compose.material.icons.rounded.TurnSlightLeft
 import androidx.compose.material.icons.rounded.TurnSlightRight
 import androidx.compose.material.icons.rounded.UTurnLeft
 import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.rounded.VideoCall
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Icon
@@ -301,6 +308,9 @@ fun iconForActivity(type: ActivityType): ImageVector = when (type) {
     ActivityType.TIMER -> Icons.Rounded.Timer
     ActivityType.RECORDING -> Icons.Rounded.Mic
     ActivityType.OTP -> Icons.Rounded.Key
+    ActivityType.UPI -> Icons.Rounded.CurrencyRupee
+    ActivityType.MEETING -> Icons.Rounded.VideoCall
+    ActivityType.THERMAL -> Icons.Rounded.Thermostat
     ActivityType.BATTERY -> Icons.Rounded.BatteryChargingFull
     ActivityType.AUDIO_DEVICE -> Icons.Rounded.Headphones
     ActivityType.RINGER -> Icons.Rounded.NotificationsOff
@@ -308,6 +318,10 @@ fun iconForActivity(type: ActivityType): ImageVector = when (type) {
     ActivityType.FLASHLIGHT -> Icons.Rounded.FlashlightOn
     ActivityType.CONNECTIVITY -> Icons.Rounded.AirplanemodeActive
     ActivityType.NAVIGATION -> Icons.Rounded.Navigation
+    ActivityType.SPEED -> Icons.Rounded.Speed
+    ActivityType.CLIPBOARD -> Icons.Rounded.ContentPaste
+    ActivityType.MINDSPACE -> Icons.Rounded.AutoAwesome
+    ActivityType.PRIVACY -> Icons.Rounded.FiberManualRecord
     ActivityType.MEDIA -> Icons.Rounded.MusicNote
     ActivityType.DELIVERY -> Icons.Rounded.LocalShipping
     ActivityType.ALERT -> Icons.Rounded.Notifications

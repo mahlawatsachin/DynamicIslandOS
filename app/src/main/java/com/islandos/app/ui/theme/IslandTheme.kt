@@ -47,6 +47,9 @@ object IslandTokens {
         ActivityType.TIMER -> Orange
         ActivityType.RECORDING -> Red
         ActivityType.OTP -> Lagoon
+        ActivityType.UPI -> Color(0xFF10B981)
+        ActivityType.MEETING -> Blue
+        ActivityType.THERMAL -> Red
         ActivityType.BATTERY -> Green
         ActivityType.AUDIO_DEVICE -> Sky
         ActivityType.RINGER -> Red
@@ -54,31 +57,42 @@ object IslandTokens {
         ActivityType.FLASHLIGHT -> Yellow
         ActivityType.CONNECTIVITY -> Orange
         ActivityType.NAVIGATION -> Blue
+        ActivityType.SPEED -> Sky
+        ActivityType.CLIPBOARD -> Purple
+        ActivityType.MINDSPACE -> Lagoon
+        ActivityType.PRIVACY -> Green
         ActivityType.MEDIA -> Pink
         ActivityType.DELIVERY -> Lagoon
         ActivityType.ALERT -> Sky
     }
 
-    fun accentFor(activity: com.islandos.app.model.IslandActivity): Color = when (activity.type) {
-        ActivityType.BATTERY -> when (activity.statusTag) {
-            "low" -> Red
-            "unplugged" -> InkSecondary
-            else -> Green
+    fun accentFor(activity: com.islandos.app.model.IslandActivity): Color {
+        if (activity.type == ActivityType.MEDIA && activity.accentColorArgb != null) {
+            return Color(activity.accentColorArgb)
         }
-        ActivityType.AUDIO_DEVICE -> if (activity.statusTag == "disconnected") InkSecondary else Sky
-        ActivityType.RINGER -> when (activity.statusTag) {
-            "silent" -> Red
-            "vibrate" -> Orange
-            else -> Green
+        return when (activity.type) {
+            ActivityType.BATTERY -> when (activity.statusTag) {
+                "low" -> Red
+                "unplugged" -> InkSecondary
+                else -> Green
+            }
+            ActivityType.UPI -> if (activity.statusTag == "debit") Color(0xFFF59E0B) else Color(0xFF10B981)
+            ActivityType.PRIVACY -> if (activity.statusTag == "mic") Green else Orange
+            ActivityType.AUDIO_DEVICE -> if (activity.statusTag == "disconnected") InkSecondary else Sky
+            ActivityType.RINGER -> when (activity.statusTag) {
+                "silent" -> Red
+                "vibrate" -> Orange
+                else -> Green
+            }
+            ActivityType.CONNECTIVITY -> when (activity.statusTag) {
+                "offline" -> Red
+                "online" -> Green
+                else -> Orange
+            }
+            ActivityType.NAVIGATION -> if (activity.statusTag == "arrive") Green else Blue
+            ActivityType.VOLUME -> if (activity.statusTag == "muted") Red else Blue
+            else -> accentFor(activity.type)
         }
-        ActivityType.CONNECTIVITY -> when (activity.statusTag) {
-            "offline" -> Red
-            "online" -> Green
-            else -> Orange
-        }
-        ActivityType.NAVIGATION -> if (activity.statusTag == "arrive") Green else Blue
-        ActivityType.VOLUME -> if (activity.statusTag == "muted") Red else Blue
-        else -> accentFor(activity.type)
     }
 
     fun accentFor(

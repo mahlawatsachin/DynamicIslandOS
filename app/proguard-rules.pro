@@ -4,6 +4,9 @@
 -keep class com.islandos.app.service.** { *; }
 -keep class com.islandos.app.model.** { *; }
 -keep class com.islandos.app.data.** { *; }
+-keep class com.islandos.app.bridge.** { *; }
+-keep class com.islandos.app.extras.** { *; }
+-keep class com.islandos.app.intelligence.** { *; }
 
 # Keep DataStore Preferences & Protobuf reflection helpers
 -keepclassmembers class * extends androidx.datastore.preferences.protobuf.GeneratedMessageLite {

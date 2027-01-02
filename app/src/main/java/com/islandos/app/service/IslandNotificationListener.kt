@@ -9,14 +9,22 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.islandos.app.data.CalibrationStore
 import com.islandos.app.data.IslandStateRepository
+import com.islandos.app.extras.AlbumArtPalette
+import com.islandos.app.intelligence.ContextMonitor
+import com.islandos.app.intelligence.MessageGrouper
+import com.islandos.app.intelligence.NoiseShield
+import com.islandos.app.intelligence.SmartActionExtractor
 import com.islandos.app.model.ActivityType
+import com.islandos.app.model.CalibrationSettings
 import com.islandos.app.model.IslandActivity
+import com.islandos.app.model.RippleKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,9 +36,9 @@ import kotlinx.coroutines.launch
 import kotlin.math.min
 
 /**
- * Listens to active system media sessions and high-signal notifications (calls, OTP codes,
- * turn-by-turn navigation, timers, deliveries/downloads, recordings, alerts) and feeds them
- * into [IslandStateRepository].
+ * Listens to active system media sessions and high-signal notifications — running them
+ * through [NoiseShield], [SmartActionExtractor], [MessageGrouper], [ContextMonitor],
+ * and [AlbumArtPalette] before publishing to [IslandStateRepository].
  */
 class IslandNotificationListener : NotificationListenerService(),
     IslandActionBridge.MediaControlDelegate {
@@ -40,18 +48,10 @@ class IslandNotificationListener : NotificationListenerService(),
     private val mainHandler = Handler(Looper.getMainLooper())
     private var isPositionTickerRunning = false
     private var listenerScope: CoroutineScope? = null
+    private var calibrationStore: CalibrationStore? = null
 
     @Volatile
-    private var otpEnabled: Boolean = true
-
-    @Volatile
-    private var navigationEnabled: Boolean = true
-
-    @Volatile
-    private var notifAutoDismissMs: Long = 6_000L
-
-    @Volatile
-    private var autoExpandNotifications: Boolean = false
+    private var latestSettings: CalibrationSettings = CalibrationSettings.DEFAULT
 
     private val componentName by lazy {
         ComponentName(this, IslandNotificationListener::class.java)
@@ -94,20 +94,22 @@ class IslandNotificationListener : NotificationListenerService(),
         super.onListenerConnected()
         _isConnected.value = true
         IslandActionBridge.registerMediaDelegate(this)
+        calibrationStore = CalibrationStore(applicationContext)
 
         listenerScope?.cancel()
         listenerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scope ->
             scope.launch {
-                CalibrationStore(applicationContext).settings.collect { settings ->
-                    otpEnabled = settings.eventOtp
-                    navigationEnabled = settings.eventNavigation
-                    notifAutoDismissMs = settings.notificationAutoDismissSeconds.coerceIn(3, 15) * 1_000L
-                    autoExpandNotifications = settings.autoExpandNotifications
+                calibrationStore?.settings?.collect { settings ->
+                    latestSettings = settings
+                    IslandStateRepository.setCommuteLockEnabled(settings.commuteLockEnabled)
                     if (!settings.eventOtp) {
                         IslandStateRepository.removeByType(ActivityType.OTP)
                     }
                     if (!settings.eventNavigation) {
                         IslandStateRepository.removeByType(ActivityType.NAVIGATION)
+                    }
+                    if (!settings.upiFlashEnabled) {
+                        IslandStateRepository.removeByType(ActivityType.UPI)
                     }
                 }
             }
@@ -121,7 +123,6 @@ class IslandNotificationListener : NotificationListenerService(),
             // Permission may have been revoked asynchronously.
         }
 
-        // Hydrate currently active ongoing notifications (calls, timers, deliveries).
         runCatching {
             activeNotifications?.forEach { processNotification(it) }
         }
@@ -171,6 +172,10 @@ class IslandNotificationListener : NotificationListenerService(),
 
     override fun skipPrev() {
         activeMediaController?.transportControls?.skipToPrevious()
+    }
+
+    override fun seekTo(positionMs: Long) {
+        activeMediaController?.transportControls?.seekTo(positionMs.coerceAtLeast(0L))
     }
 
     // --- Media Session Handling ---
@@ -290,34 +295,39 @@ class IslandNotificationListener : NotificationListenerService(),
         val activityId = "media:$pkg"
         IslandActionBridge.registerContentIntent(activityId, controller.sessionActivity)
 
-        IslandStateRepository.pushActivity(
-            IslandActivity(
-                id = activityId,
-                type = ActivityType.MEDIA,
-                title = title,
-                subtitle = artist,
-                progress = progress,
-                isPlaying = isPlaying,
-                packageName = pkg,
-                durationMs = durationMs,
-                positionMs = currentPos,
-                artwork = scaledArt,
-            )
+        val baseActivity = IslandActivity(
+            id = activityId,
+            type = ActivityType.MEDIA,
+            title = title,
+            subtitle = artist,
+            progress = progress,
+            isPlaying = isPlaying,
+            packageName = pkg,
+            durationMs = durationMs,
+            positionMs = currentPos,
+            artwork = scaledArt,
         )
+        IslandStateRepository.pushActivity(baseActivity)
+
+        if (latestSettings.paletteTintEnabled && scaledArt != null) {
+            listenerScope?.launch {
+                val accentArgb = AlbumArtPalette.extractAccentArgb(scaledArt) ?: return@launch
+                IslandStateRepository.pushActivity(baseActivity.copy(accentColorArgb = accentArgb))
+            }
+        }
     }
 
-    // --- Notification Parsing ---
+    // --- Intelligent Notification Parsing ---
 
+    @Suppress("DEPRECATION")
     private fun processNotification(sbn: StatusBarNotification) {
         val pkg = sbn.packageName
-        // Ignore our own notifications and group summary shells.
         if (pkg == packageName) return
         val notification = sbn.notification ?: return
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
-
-        // Media notifications are handled cleanly via MediaSessionManager above.
         if (notification.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) return
 
+        val settings = latestSettings
         val extras = notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
@@ -326,35 +336,57 @@ class IslandNotificationListener : NotificationListenerService(),
         val categorySafe = notification.category
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
-        val isNav = navigationEnabled && isNavigationNotification(pkg, title, text, subText, bigText, categorySafe)
+        val fullBody = bigText.ifBlank { text }
+        val isOngoing = sbn.isOngoing
 
         val isCall = categorySafe == Notification.CATEGORY_CALL || isCallStyle(notification)
+        val isNav = settings.eventNavigation && isNavigationNotification(pkg, title, text, subText, bigText, categorySafe)
         val hasChronometer = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
         val isCountDown = extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false)
         val progressMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
         val progressValue = extras.getInt(Notification.EXTRA_PROGRESS, 0)
         val isIndeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
-        val isOngoing = sbn.isOngoing
+        val isMessage = categorySafe == Notification.CATEGORY_MESSAGE
 
-        val rankingPriority = notification.priority
-
-        // Filter low-priority / background noise so the island remains high-signal.
-        val isHighSignalSpecial = isCall || isNav || hasChronometer || (progressMax > 0 && !isIndeterminate)
-        if (!isHighSignalSpecial && rankingPriority <= Notification.PRIORITY_LOW) {
-            return
+        // Run NoiseShield on non-critical notifications
+        if (!isCall && !isNav && !hasChronometer) {
+            val verdict = NoiseShield.evaluate(
+                packageName = pkg,
+                title = title,
+                text = fullBody,
+                category = categorySafe,
+                isOngoing = isOngoing,
+                settings = settings,
+            )
+            if (verdict.verdict == NoiseShield.Verdict.BLOCK) {
+                listenerScope?.launch { calibrationStore?.incrementBlockedToday() }
+                return
+            }
+            if (verdict.verdict == NoiseShield.Verdict.DROP_LOW && !(progressMax > 0 && !isIndeterminate)) {
+                return
+            }
         }
 
-        val activityId = "notif:${sbn.key}"
-        IslandActionBridge.registerContentIntent(activityId, notification.contentIntent)
+        val rankingPriority = notification.priority
+        val isHighSignalSpecial = isCall || isNav || hasChronometer || (progressMax > 0 && !isIndeterminate)
+        val nightActive = ContextMonitor.isNightWindowActive(settings)
+        val notifAutoDismissMs = settings.notificationAutoDismissSeconds.coerceIn(3, 15) * 1_000L
+
+        val actions = SmartActionExtractor.extractAll(title = title, text = fullBody, isMessage = isMessage)
+        val baseId = "notif:${sbn.key}"
+        IslandActionBridge.registerContentIntent(baseId, notification.contentIntent)
+        extractReplyTarget(notification)?.let { target ->
+            IslandActionBridge.registerReplyTarget(baseId, target)
+        }
 
         when {
             isCall -> {
                 val (answerIntent, declineIntent) = extractCallActions(notification)
-                IslandActionBridge.registerCallIntents(activityId, answerIntent, declineIntent)
+                IslandActionBridge.registerCallIntents(baseId, answerIntent, declineIntent)
                 val incoming = answerIntent != null || notification.fullScreenIntent != null
                 IslandStateRepository.pushActivity(
                     IslandActivity(
-                        id = activityId,
+                        id = baseId,
                         type = ActivityType.CALL,
                         title = title.ifBlank { "Call" },
                         subtitle = text.ifBlank { if (incoming) "Incoming call" else "Ongoing call" },
@@ -372,7 +404,7 @@ class IslandNotificationListener : NotificationListenerService(),
                 val parsed = parseNavigation(title, text, subText, bigText)
                 IslandStateRepository.pushActivity(
                     IslandActivity(
-                        id = activityId,
+                        id = baseId,
                         type = ActivityType.NAVIGATION,
                         title = parsed.instruction,
                         subtitle = parsed.streetOrDetail,
@@ -388,7 +420,7 @@ class IslandNotificationListener : NotificationListenerService(),
             isRecordingNotification(pkg, title, text, isOngoing) -> {
                 IslandStateRepository.pushActivity(
                     IslandActivity(
-                        id = activityId,
+                        id = baseId,
                         type = ActivityType.RECORDING,
                         title = title.ifBlank { "Recording" },
                         subtitle = text,
@@ -404,7 +436,7 @@ class IslandNotificationListener : NotificationListenerService(),
                 val whenTime = notification.`when`.takeIf { it > 0L } ?: System.currentTimeMillis()
                 IslandStateRepository.pushActivity(
                     IslandActivity(
-                        id = activityId,
+                        id = baseId,
                         type = ActivityType.TIMER,
                         title = title.ifBlank { "Timer" },
                         subtitle = text,
@@ -417,48 +449,51 @@ class IslandNotificationListener : NotificationListenerService(),
                 )
             }
 
-            progressMax > 0 && !isIndeterminate -> {
-                val ratio = (progressValue.toFloat() / progressMax.toFloat()).coerceIn(0f, 1f)
-                val isDelivery = isDeliveryNotification(pkg, title, text)
-                val isDownload = isDownloadNotification(pkg, title, text)
+            settings.upiFlashEnabled && actions.upi != null -> {
+                val upi = actions.upi
+                IslandStateRepository.triggerRipple(
+                    if (upi.isCredit) RippleKind.UPI_CREDIT else RippleKind.UPI_DEBIT
+                )
                 IslandStateRepository.pushActivity(
                     IslandActivity(
-                        id = activityId,
-                        type = if (isDelivery || isDownload) ActivityType.DELIVERY else ActivityType.ALERT,
-                        title = title.ifBlank {
-                            when {
-                                isDownload -> "Downloading"
-                                isDelivery -> "Delivery"
-                                else -> "Progress"
-                            }
-                        },
-                        subtitle = text.ifBlank { "${(ratio * 100).toInt()}%" },
-                        progress = ratio,
+                        id = baseId,
+                        type = ActivityType.UPI,
+                        title = upi.compactLabel,
+                        subtitle = fullBody.ifBlank { title },
+                        upiAmount = upi.compactLabel,
+                        statusTag = if (upi.isCredit) "credit" else "debit",
+                        mindSpaceFolderHint = "Bills & Receipts",
                         packageName = pkg,
                         notificationKey = sbn.key,
-                    )
+                        autoDismissMs = 3_500L,
+                    ),
+                    autoExpand = !nightActive && settings.autoExpandNotifications,
                 )
             }
 
-            isDeliveryNotification(pkg, title, text) && isOngoing -> {
+            settings.smartActionsEnabled && actions.meetingUrl != null -> {
                 IslandStateRepository.pushActivity(
                     IslandActivity(
-                        id = activityId,
-                        type = ActivityType.DELIVERY,
-                        title = title,
-                        subtitle = text,
-                        progress = 0.6f,
+                        id = baseId,
+                        type = ActivityType.MEETING,
+                        title = title.ifBlank { "Meeting" },
+                        subtitle = text.ifBlank { "Tap Join to enter call" },
+                        meetingUrl = actions.meetingUrl,
+                        url = actions.meetingUrl,
+                        mindSpaceFolderHint = "Events",
                         packageName = pkg,
                         notificationKey = sbn.key,
-                    )
+                        autoDismissMs = 15_000L,
+                    ),
+                    autoExpand = !nightActive,
                 )
             }
 
-            otpEnabled && !isOngoing && extractOtpCode(title, text) != null -> {
-                val code = extractOtpCode(title, text)!!
+            settings.eventOtp && !isOngoing && actions.otpCode != null -> {
+                val code = actions.otpCode
                 IslandStateRepository.pushActivity(
                     IslandActivity(
-                        id = activityId,
+                        id = baseId,
                         type = ActivityType.OTP,
                         title = code,
                         subtitle = title.ifBlank { "Verification code" },
@@ -471,27 +506,102 @@ class IslandNotificationListener : NotificationListenerService(),
                 )
             }
 
+            progressMax > 0 && !isIndeterminate -> {
+                val ratio = (progressValue.toFloat() / progressMax.toFloat()).coerceIn(0f, 1f)
+                val isDelivery = isDeliveryNotification(pkg, title, text)
+                val isDownload = isDownloadNotification(pkg, title, text)
+                IslandStateRepository.pushActivity(
+                    IslandActivity(
+                        id = baseId,
+                        type = if (isDelivery || isDownload) ActivityType.DELIVERY else ActivityType.ALERT,
+                        title = title.ifBlank {
+                            when {
+                                isDownload -> "Downloading"
+                                isDelivery -> "Delivery"
+                                else -> "Progress"
+                            }
+                        },
+                        subtitle = text.ifBlank { "${(ratio * 100).toInt()}%" },
+                        progress = ratio,
+                        trackingId = actions.trackingOrPnr,
+                        mindSpaceFolderHint = if (isDelivery) "Shopping" else null,
+                        packageName = pkg,
+                        notificationKey = sbn.key,
+                    )
+                )
+            }
+
+            isDeliveryNotification(pkg, title, text) && isOngoing -> {
+                IslandStateRepository.pushActivity(
+                    IslandActivity(
+                        id = baseId,
+                        type = ActivityType.DELIVERY,
+                        title = title,
+                        subtitle = text,
+                        progress = 0.6f,
+                        trackingId = actions.trackingOrPnr,
+                        mindSpaceFolderHint = "Shopping",
+                        packageName = pkg,
+                        notificationKey = sbn.key,
+                    )
+                )
+            }
+
             !isOngoing && (
-                categorySafe == Notification.CATEGORY_MESSAGE ||
+                isHighSignalSpecial ||
+                    isMessage ||
+                    (settings.smartActionsEnabled && actions.trackingOrPnr != null) ||
                     (rankingPriority >= Notification.PRIORITY_HIGH &&
                         (categorySafe == Notification.CATEGORY_ALARM ||
                             categorySafe == Notification.CATEGORY_EVENT ||
                             categorySafe == Notification.CATEGORY_ERROR))
                 ) -> {
+                val groupSnapshot = if (settings.messageGroupingEnabled && isMessage) {
+                    MessageGrouper.recordMessage(pkg, title, fullBody)
+                } else null
+
+                val targetId = groupSnapshot?.groupKey ?: baseId
+                if (groupSnapshot != null) {
+                    IslandActionBridge.registerContentIntent(targetId, notification.contentIntent)
+                    extractReplyTarget(notification)?.let { target ->
+                        IslandActionBridge.registerReplyTarget(targetId, target)
+                    }
+                }
+
                 IslandStateRepository.pushActivity(
                     IslandActivity(
-                        id = activityId,
+                        id = targetId,
                         type = ActivityType.ALERT,
                         title = title,
-                        subtitle = text,
+                        subtitle = fullBody,
                         packageName = pkg,
                         notificationKey = sbn.key,
+                        groupKey = groupSnapshot?.groupKey,
+                        groupCount = groupSnapshot?.count ?: 1,
+                        trackingId = actions.trackingOrPnr,
+                        url = actions.firstUrl,
+                        quickReplies = if (settings.smartActionsEnabled) actions.quickReplies else emptyList(),
                         autoDismissMs = notifAutoDismissMs,
                     ),
-                    autoExpand = autoExpandNotifications,
+                    autoExpand = !nightActive && settings.autoExpandNotifications,
                 )
             }
         }
+    }
+
+    private fun extractReplyTarget(notification: Notification): IslandActionBridge.ReplyActionTarget? {
+        val actions = notification.actions ?: return null
+        for (action in actions) {
+            val inputs = action.remoteInputs ?: continue
+            val firstInput = inputs.firstOrNull { it.allowFreeFormInput } ?: continue
+            if (action.actionIntent != null) {
+                return IslandActionBridge.ReplyActionTarget(
+                    pendingIntent = action.actionIntent,
+                    remoteInput = firstInput,
+                )
+            }
+        }
+        return null
     }
 
     private fun isCallStyle(notification: Notification): Boolean {
@@ -517,14 +627,6 @@ class IslandNotificationListener : NotificationListenerService(),
             }
         }
         return answer to decline
-    }
-
-    private fun extractOtpCode(title: String, text: String): String? {
-        val combined = "$title $text"
-        val lower = combined.lowercase()
-        val hasOtpKeyword = OTP_KEYWORDS.any { lower.contains(it) }
-        if (!hasOtpKeyword) return null
-        return OTP_CODE_REGEX.find(combined)?.value
     }
 
     private fun isRecordingNotification(
@@ -581,7 +683,8 @@ class IslandNotificationListener : NotificationListenerService(),
             pkgLower.contains("here.app.maps") ||
             pkgLower.contains("sygic") ||
             pkgLower.contains("osmand")
-        val isNavCategory = category == Notification.CATEGORY_NAVIGATION
+        val isNavCategory = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            category == Notification.CATEGORY_NAVIGATION
         val hasTurnHint = combined.contains("turn left") ||
             combined.contains("turn right") ||
             combined.contains("u-turn") ||
@@ -673,20 +776,6 @@ class IslandNotificationListener : NotificationListenerService(),
     }
 
     companion object {
-        private val OTP_KEYWORDS = listOf(
-            "otp",
-            "verification code",
-            "verify code",
-            "security code",
-            "one-time",
-            "one time password",
-            "passcode",
-            "login code",
-            "auth code",
-            "2fa",
-            "pin is",
-        )
-        private val OTP_CODE_REGEX = Regex("\\b\\d{4,8}\\b")
         private val NAV_DISTANCE_REGEX = Regex("\\b\\d+(?:\\.\\d+)?\\s?(?:m|km|mi|ft)\\b", RegexOption.IGNORE_CASE)
         private val NAV_ETA_REGEX = Regex("\\b\\d+\\s?(?:hr|h)?\\s?\\d*\\s?min\\b", RegexOption.IGNORE_CASE)
 

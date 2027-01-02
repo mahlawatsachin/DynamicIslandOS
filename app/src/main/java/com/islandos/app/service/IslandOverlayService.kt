@@ -14,14 +14,19 @@ import android.os.Build
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
@@ -33,12 +38,21 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.islandos.app.R
 import com.islandos.app.data.CalibrationStore
 import com.islandos.app.data.IslandStateRepository
+import com.islandos.app.extras.DetachableFloatingChipView
+import com.islandos.app.extras.EdgeLightingGlow
+import com.islandos.app.extras.MicroTelemetryChip
+import com.islandos.app.extras.TelemetryMonitor
+import com.islandos.app.extras.TopEdgeProgressBar
+import com.islandos.app.intelligence.ContextMonitor
+import com.islandos.app.model.ActivityType
 import com.islandos.app.model.CalibrationSettings
+import com.islandos.app.model.IslandActivity
 import com.islandos.app.model.IslandState
 import com.islandos.app.model.PillTapAction
 import com.islandos.app.ui.MainActivity
 import com.islandos.app.ui.components.DynamicIslandComposable
 import com.islandos.app.ui.components.IslandDimensions
+import com.islandos.app.ui.effects.rememberAutoDimFactor
 import com.islandos.app.ui.theme.DynamicIslandTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -50,29 +64,43 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * Core system-wide overlay engine hosting a Jetpack Compose Dynamic Island directly inside
- * [WindowManager] with dynamic touch-through window resizing and Vivo OriginOS 6 hardening.
+ * Core system-wide overlay engine hosting:
+ * 1. Dynamic Island pill (`ComposeView` with dynamic touch-through bounds)
+ * 2. Out-of-Notch top edge progress bar, edge lighting glow & micro-telemetry chip (non-touchable)
+ * 3. Detachable draggable mini floating chip window
+ *
+ * Hardened for Android 14–16 / Vivo OriginOS 6 with landscape auto-hide.
  */
 class IslandOverlayService : LifecycleService() {
 
     private lateinit var windowManager: WindowManager
     private lateinit var calibrationStore: CalibrationStore
     private lateinit var serviceLifecycleOwner: ServiceLifecycleOwner
+    private lateinit var systemEventMonitor: SystemEventMonitor
+    private lateinit var telemetryMonitor: TelemetryMonitor
 
     private var overlayView: ComposeView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+
+    private var edgeOverlayView: ComposeView? = null
+    private var floatingChipView: ComposeView? = null
+    private var floatingChipParams: WindowManager.LayoutParams? = null
+
     private var latestCalibration: CalibrationSettings = CalibrationSettings.DEFAULT
     private var latestState: IslandState = IslandState.Idle
+    private var isLandscape = false
     private var shrinkJob: Job? = null
-    private lateinit var systemEventMonitor: SystemEventMonitor
 
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         calibrationStore = CalibrationStore(applicationContext)
         systemEventMonitor = SystemEventMonitor(applicationContext)
+        telemetryMonitor = TelemetryMonitor(applicationContext)
         serviceLifecycleOwner = ServiceLifecycleOwner()
         serviceLifecycleOwner.onCreate()
+
+        isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
         if (!startAsForeground()) {
             _isRunning.value = false
@@ -88,11 +116,12 @@ class IslandOverlayService : LifecycleService() {
         }
 
         attachOverlayView()
+        attachEdgeOverlayView()
         serviceLifecycleOwner.onStart()
         systemEventMonitor.start(latestCalibration)
+        telemetryMonitor.start(latestCalibration)
         _isRunning.value = true
 
-        // Keep window bounds, cutout calibration, and event toggles synchronized in real time.
         lifecycleScope.launch {
             combine(
                 IslandStateRepository.state,
@@ -103,8 +132,21 @@ class IslandOverlayService : LifecycleService() {
                 val stateChanged = state != latestState
                 latestState = state
                 latestCalibration = calibration
+                IslandStateRepository.setCommuteLockEnabled(calibration.commuteLockEnabled)
                 systemEventMonitor.updateSettings(calibration)
+                telemetryMonitor.updateSettings(calibration)
+                updateLandscapeVisibility()
                 applyWindowBounds(state = state, calibration = calibration, animateShrink = stateChanged)
+            }
+        }
+
+        lifecycleScope.launch {
+            IslandStateRepository.detachedChip.collect { chip ->
+                if (chip != null && latestCalibration.detachableChipEnabled) {
+                    showOrUpdateFloatingChip()
+                } else {
+                    removeFloatingChip()
+                }
             }
         }
     }
@@ -120,6 +162,8 @@ class IslandOverlayService : LifecycleService() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        updateLandscapeVisibility()
         applyWindowBounds(
             state = latestState,
             calibration = latestCalibration,
@@ -129,14 +173,23 @@ class IslandOverlayService : LifecycleService() {
 
     override fun onDestroy() {
         shrinkJob?.cancel()
-        if (::systemEventMonitor.isInitialized) {
-            systemEventMonitor.stop()
-        }
+        if (::systemEventMonitor.isInitialized) systemEventMonitor.stop()
+        if (::telemetryMonitor.isInitialized) telemetryMonitor.stop()
+        removeFloatingChip()
+        detachEdgeOverlayView()
         detachOverlayView()
         serviceLifecycleOwner.onStop()
         serviceLifecycleOwner.onDestroy()
         _isRunning.value = false
         super.onDestroy()
+    }
+
+    private fun updateLandscapeVisibility() {
+        val hide = isLandscape && latestCalibration.fullscreenAutoHide &&
+            latestState !is IslandState.Expanded
+        val visibility = if (hide) View.GONE else View.VISIBLE
+        overlayView?.visibility = visibility
+        edgeOverlayView?.visibility = if (isLandscape && latestCalibration.fullscreenAutoHide) View.GONE else View.VISIBLE
     }
 
     private fun startAsForeground(): Boolean = runCatching {
@@ -208,22 +261,11 @@ class IslandOverlayService : LifecycleService() {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             x = dpToPx(latestCalibration.offsetX)
             y = dpToPx(latestCalibration.offsetY)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
+            applyCutoutMode(this)
         }
 
         val composeView = ComposeView(this).apply {
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-            setViewTreeLifecycleOwner(serviceLifecycleOwner)
-            setViewTreeViewModelStoreOwner(serviceLifecycleOwner)
-            setViewTreeSavedStateRegistryOwner(serviceLifecycleOwner)
-
-            // Collapse gracefully when the user taps outside the expanded card.
+            attachLifecycleOwners(this)
             setOnTouchListener { _, event ->
                 if (event.actionMasked == MotionEvent.ACTION_OUTSIDE &&
                     latestState is IslandState.Expanded
@@ -235,6 +277,7 @@ class IslandOverlayService : LifecycleService() {
 
             setContent {
                 val state by IslandStateRepository.state.collectAsStateWithLifecycle()
+                val ripple by IslandStateRepository.rippleTrigger.collectAsStateWithLifecycle()
                 val calibration by calibrationStore.settings.collectAsStateWithLifecycle(
                     initialValue = CalibrationSettings.DEFAULT
                 )
@@ -247,6 +290,7 @@ class IslandOverlayService : LifecycleService() {
                         DynamicIslandComposable(
                             state = state,
                             calibration = calibration,
+                            rippleTrigger = ripple,
                             onTap = {
                                 val current = state
                                 if (calibration.pillTapAction == PillTapAction.OPEN_APP && current !is IslandState.Expanded) {
@@ -268,11 +312,55 @@ class IslandOverlayService : LifecycleService() {
                             onPlayPause = { IslandActionBridge.onPlayPause(it) },
                             onSkipNext = { IslandActionBridge.onSkipNext(it) },
                             onSkipPrev = { IslandActionBridge.onSkipPrev(it) },
+                            onSeekMedia = { act, pos -> IslandActionBridge.onSeekMedia(act, pos) },
+                            onOpenAudioOutput = { IslandActionBridge.onOpenAudioOutputSwitcher(this@IslandOverlayService) },
                             onAnswerCall = { IslandActionBridge.onAnswerCall(it) },
                             onDeclineCall = { IslandActionBridge.onDeclineCall(it) },
                             onDismiss = { IslandActionBridge.onDismiss(it) },
                             onOpenActivity = { IslandActionBridge.onOpenSourceApp(this@IslandOverlayService, it) },
                             onCopyOtp = { IslandActionBridge.onCopyOtp(this@IslandOverlayService, it) },
+                            onQuickReply = { act, text -> IslandActionBridge.onQuickReply(this@IslandOverlayService, act, text) },
+                            onMutePackage1h = { IslandActionBridge.onMutePackage1h(this@IslandOverlayService, it) },
+                            onSaveToMindSpace = { IslandActionBridge.onSaveToMindSpace(this@IslandOverlayService, it, calibration.mindSpaceDefaultFolder) },
+                            onOpenUrl = { IslandActionBridge.onOpenUrl(this@IslandOverlayService, it) },
+                            onShareText = { IslandActionBridge.onShareText(this@IslandOverlayService, it) },
+                            onCopyText = { text, label -> IslandActionBridge.onCopyClipboard(this@IslandOverlayService, text, label) },
+                            onCopyTracking = { IslandActionBridge.onCopyTracking(this@IslandOverlayService, it) },
+                            onDetachActivity = { IslandStateRepository.detachActivity(it) },
+                            onSwipeHorizontal = { forward ->
+                                val active = when (state) {
+                                    is IslandState.Compact -> (state as IslandState.Compact).activity
+                                    is IslandState.Split -> (state as IslandState.Split).primary
+                                    is IslandState.Expanded -> (state as IslandState.Expanded).activity
+                                    IslandState.Idle -> null
+                                }
+                                if (active?.type == ActivityType.MEDIA) {
+                                    if (forward) IslandActionBridge.onSkipNext(active) else IslandActionBridge.onSkipPrev(active)
+                                } else {
+                                    IslandStateRepository.cycleActivity(forward)
+                                }
+                            },
+                            onIdleSingleTap = {
+                                IslandActionBridge.onExecuteIdleShortcut(
+                                    this@IslandOverlayService,
+                                    calibration.idleSingleTap,
+                                    calibration.mindSpaceDefaultFolder,
+                                )
+                            },
+                            onIdleDoubleTap = {
+                                IslandActionBridge.onExecuteIdleShortcut(
+                                    this@IslandOverlayService,
+                                    calibration.idleDoubleTap,
+                                    calibration.mindSpaceDefaultFolder,
+                                )
+                            },
+                            onIdleLongPress = {
+                                IslandActionBridge.onExecuteIdleShortcut(
+                                    this@IslandOverlayService,
+                                    calibration.idleLongPress,
+                                    calibration.mindSpaceDefaultFolder,
+                                )
+                            },
                         )
                     }
                 }
@@ -286,20 +374,137 @@ class IslandOverlayService : LifecycleService() {
         }
     }
 
+    private fun attachEdgeOverlayView() {
+        if (edgeOverlayView != null) return
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            dpToPx(28),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            applyCutoutMode(this)
+        }
+
+        val view = ComposeView(this).apply {
+            attachLifecycleOwners(this)
+            setContent {
+                val state by IslandStateRepository.state.collectAsStateWithLifecycle()
+                val telemetry by IslandStateRepository.telemetry.collectAsStateWithLifecycle()
+                val calibration by calibrationStore.settings.collectAsStateWithLifecycle(
+                    initialValue = CalibrationSettings.DEFAULT
+                )
+                val dimFactor by rememberAutoDimFactor(
+                    enabled = calibration.autoDimEnabled,
+                    sleepActive = ContextMonitor.isNightWindowActive(calibration),
+                )
+
+                DynamicIslandTheme {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        TopEdgeProgressBar(state = state, enabled = calibration.edgeProgressBarEnabled)
+                        EdgeLightingGlow(state = state, enabled = calibration.edgeLightingEnabled, dimFactor = dimFactor)
+                        Box(modifier = Modifier.fillMaxWidth().padding(top = 2.dp, end = 10.dp)) {
+                            MicroTelemetryChip(
+                                telemetry = telemetry,
+                                enabled = calibration.statusMicroTelemetryEnabled,
+                                modifier = Modifier.align(Alignment.TopEnd),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        runCatching {
+            windowManager.addView(view, params)
+            edgeOverlayView = view
+        }
+    }
+
+    private fun showOrUpdateFloatingChip() {
+        if (floatingChipView != null) return
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = dpToPx(24)
+            y = dpToPx(140)
+        }
+
+        val view = ComposeView(this).apply {
+            attachLifecycleOwners(this)
+            setContent {
+                val chip by IslandStateRepository.detachedChip.collectAsStateWithLifecycle()
+                val active: IslandActivity = chip ?: return@setContent
+                DynamicIslandTheme {
+                    DetachableFloatingChipView(
+                        activity = active,
+                        onTap = { IslandStateRepository.reattachDetachedChip() },
+                        onClose = { IslandStateRepository.clearDetachedChip() },
+                        onDrag = { dx, dy ->
+                            val lp = floatingChipParams ?: return@DetachableFloatingChipView
+                            lp.x = (lp.x + dx.roundToInt()).coerceAtLeast(0)
+                            lp.y = (lp.y + dy.roundToInt()).coerceAtLeast(0)
+                            runCatching { windowManager.updateViewLayout(this@apply, lp) }
+                        },
+                    )
+                }
+            }
+        }
+
+        runCatching {
+            windowManager.addView(view, params)
+            floatingChipView = view
+            floatingChipParams = params
+        }
+    }
+
+    private fun removeFloatingChip() {
+        val view = floatingChipView ?: return
+        runCatching { windowManager.removeViewImmediate(view) }
+        floatingChipView = null
+        floatingChipParams = null
+    }
+
+    private fun detachEdgeOverlayView() {
+        val view = edgeOverlayView ?: return
+        runCatching { windowManager.removeViewImmediate(view) }
+        edgeOverlayView = null
+    }
+
     private fun detachOverlayView() {
         val view = overlayView ?: return
-        runCatching {
-            windowManager.removeViewImmediate(view)
-        }
+        runCatching { windowManager.removeViewImmediate(view) }
         overlayView = null
         layoutParams = null
     }
 
-    /**
-     * Dynamically wraps ONLY the pill/bubble bounds in Idle, Compact, and Split states so
-     * touches everywhere else on the status bar pass straight through to underlying apps.
-     * Shrinking is briefly deferred so the spring collapse never visually clips.
-     */
+    private fun attachLifecycleOwners(view: ComposeView) {
+        view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        view.setViewTreeLifecycleOwner(serviceLifecycleOwner)
+        view.setViewTreeViewModelStoreOwner(serviceLifecycleOwner)
+        view.setViewTreeSavedStateRegistryOwner(serviceLifecycleOwner)
+    }
+
+    private fun applyCutoutMode(params: WindowManager.LayoutParams) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            params.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            params.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+    }
+
     private fun applyWindowBounds(
         state: IslandState,
         calibration: CalibrationSettings,
@@ -312,11 +517,9 @@ class IslandOverlayService : LifecycleService() {
         val targetY = dpToPx(calibration.offsetY)
 
         val isShrinking = targetW < params.width || targetH < params.height
-
         shrinkJob?.cancel()
 
         if (animateShrink && isShrinking) {
-            // Update position offsets immediately; tighten bounds after spring settles.
             if (params.x != targetX || params.y != targetY) {
                 params.x = targetX
                 params.y = targetY
@@ -350,27 +553,19 @@ class IslandOverlayService : LifecycleService() {
         val baseW = calibration.pillWidthDp
         val baseH = calibration.pillHeightDp.coerceAtLeast(36)
 
-        // Small shadow/spring-overshoot cushion keeps borders & shadows unclipped.
         val (widthDp, heightDp) = when (state) {
             is IslandState.Idle -> {
-                if (calibration.showIdleCutout) {
-                    (baseW + 8) to (calibration.pillHeightDp + 8)
-                } else {
-                    1 to 1
-                }
+                if (calibration.showIdleCutout) (baseW + 8) to (calibration.pillHeightDp + 8) else 1 to 1
             }
-
             is IslandState.Compact -> {
                 val pillW = maxOf(baseW + 82, IslandDimensions.CompactDefaultWidth.value.toInt())
                 (pillW + 16) to (baseH + 14)
             }
-
             is IslandState.Split -> {
                 val pillW = maxOf(baseW + 48, IslandDimensions.SplitPrimaryWidth.value.toInt())
                 val totalW = pillW + IslandDimensions.SplitBubbleGap.value.toInt() + baseH
                 (totalW + 18) to (baseH + 14)
             }
-
             is IslandState.Expanded -> {
                 val cardW = calibration.expandedWidthDp.coerceIn(280, 390)
                 val cardH = IslandDimensions.expandedHeightFor(state.activity.type, calibration).value.toInt()
@@ -378,16 +573,8 @@ class IslandOverlayService : LifecycleService() {
             }
         }
 
-        val widthPx = if (state is IslandState.Idle && !calibration.showIdleCutout) {
-            1
-        } else {
-            dpToPx(widthDp).coerceAtMost(maxScreenW)
-        }
-        val heightPx = if (state is IslandState.Idle && !calibration.showIdleCutout) {
-            1
-        } else {
-            dpToPx(heightDp)
-        }
+        val widthPx = if (state is IslandState.Idle && !calibration.showIdleCutout) 1 else dpToPx(widthDp).coerceAtMost(maxScreenW)
+        val heightPx = if (state is IslandState.Idle && !calibration.showIdleCutout) 1 else dpToPx(heightDp)
         return widthPx to heightPx
     }
 

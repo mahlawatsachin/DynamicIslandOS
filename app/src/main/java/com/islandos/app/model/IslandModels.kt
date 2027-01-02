@@ -11,6 +11,9 @@ enum class ActivityType {
     TIMER,
     RECORDING,
     OTP,
+    UPI,
+    MEETING,
+    THERMAL,
     BATTERY,
     AUDIO_DEVICE,
     RINGER,
@@ -18,6 +21,10 @@ enum class ActivityType {
     FLASHLIGHT,
     CONNECTIVITY,
     NAVIGATION,
+    SPEED,
+    CLIPBOARD,
+    MINDSPACE,
+    PRIVACY,
     MEDIA,
     DELIVERY,
     ALERT,
@@ -39,6 +46,72 @@ enum class PillTapAction(val label: String) {
     TOGGLE_EXPAND("Expand"),
     OPEN_APP("Open App"),
 }
+
+/**
+ * Visual style for radial ripple animations rendered on `IslandRippleEffect`.
+ */
+enum class RippleStyle(val label: String) {
+    WAVE("Wave"),
+    PULSE("Pulse"),
+    MINIMAL("Minimal"),
+}
+
+/**
+ * Per-app notification filtering mode managed by `NoiseShield`.
+ */
+enum class FilterMode(val label: String) {
+    OFF("Off"),
+    WHITELIST("Allowlist"),
+    BLACKLIST("Blocklist"),
+}
+
+/**
+ * Shortcut assigned to idle camera cutout gestures.
+ */
+enum class IdleCutoutShortcut(val label: String) {
+    NONE("None"),
+    OPEN_APP("Open App"),
+    TOGGLE_TORCH("Torch"),
+    QUICK_DROP("Brain Drop"),
+    TOGGLE_MUTE("Silent/Ring"),
+}
+
+/**
+ * Semantic ripple animation kind triggered on the Dynamic Island surface.
+ */
+enum class RippleKind {
+    NONE,
+    CHARGING,
+    UPI_CREDIT,
+    UPI_DEBIT,
+    ACTION,
+    MINDSPACE_SAVED,
+}
+
+/**
+ * Immutable event trigger pushed to the ripple overlay canvas.
+ */
+data class RippleTrigger(
+    val id: Long = 0L,
+    val kind: RippleKind = RippleKind.NONE,
+)
+
+/**
+ * Live device telemetry snapshot surfaced by Out-of-Notch micro-telemetry
+ * and charging/speed pills.
+ */
+data class TelemetrySnapshot(
+    val downloadBytesPerSec: Long = 0L,
+    val uploadBytesPerSec: Long = 0L,
+    val batteryWatts: Float = 0f,
+    val batteryCurrentMa: Int = 0,
+    val batteryTempCelsius: Float = 0f,
+    val isCharging: Boolean = false,
+    val hotspotClients: Int = 0,
+    val isMicActive: Boolean = false,
+    val isCameraActive: Boolean = false,
+    val bluetoothBatteryPercent: Int? = null,
+)
 
 /**
  * Immutable snapshot describing a single live activity or transient Android event
@@ -68,13 +141,26 @@ data class IslandActivity(
      * Semantic status tag used by system event and navigation cards (e.g., `"charging"`,
      * `"low"`, `"full"`, `"silent"`, `"vibrate"`, `"ring"`, `"airplane_on"`, `"offline"`,
      * `"online"`, `"turn_left"`, `"turn_right"`, `"uturn"`, `"roundabout"`, `"straight"`,
-     * `"arrive"`, `"merge"`, `"exit"`).
+     * `"arrive"`, `"merge"`, `"exit"`, `"credit"`, `"debit"`, `"mic"`, `"camera"`, `"both"`).
      */
     val statusTag: String? = null,
     /** Optional short ETA/distance pill text shown in Compact navigation view (e.g. `"250m"` or `"8 min"`). */
     val navDistance: String? = null,
     /** Optional full ETA summary shown inside Expanded navigation card (e.g. `"12 min · 4.2 km"`). */
     val navEta: String? = null,
+    // --- Pro / Intelligence / Bridge extensions ---
+    val upiAmount: String? = null,
+    val meetingUrl: String? = null,
+    val trackingId: String? = null,
+    val clipboardText: String? = null,
+    val quickReplies: List<String> = emptyList(),
+    val groupCount: Int = 1,
+    val groupKey: String? = null,
+    val accentColorArgb: Int? = null,
+    val savedFolder: String? = null,
+    val telemetryText: String? = null,
+    val mindSpaceFolderHint: String? = null,
+    val url: String? = null,
 ) {
     /** Normalized progress clamped to 0..1 when available. */
     val clampedProgress: Float?
@@ -103,8 +189,9 @@ sealed interface IslandState {
 }
 
 /**
- * User-calibrated cutout geometry, Android event toggles, and notification expand-bar
- * customization persisted in DataStore Preferences.
+ * User-calibrated cutout geometry, Android event toggles, expand-bar styling,
+ * Intelligence Engine, Visual Effects, Out-of-Notch utilities, and MindSpace Bridge
+ * settings persisted in DataStore Preferences.
  */
 data class CalibrationSettings(
     val offsetX: Int = 0,
@@ -134,6 +221,45 @@ data class CalibrationSettings(
     val pillTapAction: PillTapAction = PillTapAction.TOGGLE_EXPAND,
     val swipeUpToCollapse: Boolean = true,
     val showSecondaryChip: Boolean = true,
+    // Intelligence Engine
+    val noiseShieldEnabled: Boolean = true,
+    val upiFlashEnabled: Boolean = true,
+    val smartActionsEnabled: Boolean = true,
+    val messageGroupingEnabled: Boolean = true,
+    val thermalAlertEnabled: Boolean = true,
+    val commuteLockEnabled: Boolean = false,
+    val sleepModeEnabled: Boolean = true,
+    val sleepStartHour: Int = 23,
+    val sleepEndHour: Int = 7,
+    val appFilterMode: FilterMode = FilterMode.OFF,
+    val filteredPackages: Set<String> = emptySet(),
+    val blockedTodayCount: Int = 0,
+    val blockedTodayDate: String = "",
+    // Ripple & Visual Effects
+    val rippleEnabled: Boolean = true,
+    val rippleStyle: RippleStyle = RippleStyle.WAVE,
+    val burnInProtectionEnabled: Boolean = true,
+    val autoDimEnabled: Boolean = true,
+    val frostedBlurEnabled: Boolean = true,
+    // Pro Extras & Out-of-Notch
+    val fullscreenAutoHide: Boolean = true,
+    val idleSingleTap: IdleCutoutShortcut = IdleCutoutShortcut.OPEN_APP,
+    val idleDoubleTap: IdleCutoutShortcut = IdleCutoutShortcut.TOGGLE_TORCH,
+    val idleLongPress: IdleCutoutShortcut = IdleCutoutShortcut.QUICK_DROP,
+    val paletteTintEnabled: Boolean = true,
+    val pillSwipeEnabled: Boolean = true,
+    val telemetryChargingEnabled: Boolean = true,
+    val telemetrySpeedEnabled: Boolean = true,
+    val telemetryHotspotEnabled: Boolean = true,
+    val telemetryPrivacyEnabled: Boolean = true,
+    val clipboardPillEnabled: Boolean = true,
+    val edgeProgressBarEnabled: Boolean = true,
+    val edgeLightingEnabled: Boolean = true,
+    val detachableChipEnabled: Boolean = true,
+    val statusMicroTelemetryEnabled: Boolean = false,
+    // MindSpace Bridge
+    val mindSpaceEnabled: Boolean = true,
+    val mindSpaceDefaultFolder: String = "Ideas & Voice",
 ) {
     companion object {
         val DEFAULT = CalibrationSettings()

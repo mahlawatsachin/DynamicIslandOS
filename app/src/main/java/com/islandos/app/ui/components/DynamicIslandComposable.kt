@@ -16,7 +16,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,27 +28,40 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.SpeakerGroup
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VideoCall
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,17 +77,22 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.islandos.app.bridge.MindSpaceBridge
+import com.islandos.app.intelligence.ContextMonitor
 import com.islandos.app.model.ActivityType
 import com.islandos.app.model.CalibrationSettings
 import com.islandos.app.model.IslandActivity
 import com.islandos.app.model.IslandState
+import com.islandos.app.model.RippleTrigger
+import com.islandos.app.ui.effects.IslandRippleOverlay
+import com.islandos.app.ui.effects.frostedBackdrop
+import com.islandos.app.ui.effects.rememberAutoDimFactor
+import com.islandos.app.ui.effects.rememberBurnInOffset
 import com.islandos.app.ui.theme.IslandTokens
 
-/**
- * Shared spring specification matching the prompt and `islandcn` feel.
- */
 private val IslandContainerSpring = spring<Dp>(
     dampingRatio = 0.78f,
     stiffness = Spring.StiffnessMediumLow,
@@ -87,19 +107,26 @@ object IslandDimensions {
 
     fun expandedHeightFor(type: ActivityType): Dp = when (type) {
         ActivityType.CALL -> 96.dp
-        ActivityType.MEDIA -> 148.dp
+        ActivityType.MEDIA -> 178.dp
         ActivityType.TIMER -> 112.dp
-        ActivityType.DELIVERY -> 124.dp
+        ActivityType.DELIVERY -> 136.dp
         ActivityType.RECORDING -> 108.dp
         ActivityType.OTP -> 112.dp
-        ActivityType.BATTERY -> 112.dp
+        ActivityType.UPI -> 124.dp
+        ActivityType.MEETING -> 128.dp
+        ActivityType.THERMAL -> 104.dp
+        ActivityType.BATTERY -> 116.dp
         ActivityType.AUDIO_DEVICE -> 96.dp
         ActivityType.RINGER -> 92.dp
         ActivityType.VOLUME -> 100.dp
         ActivityType.FLASHLIGHT -> 98.dp
         ActivityType.CONNECTIVITY -> 94.dp
-        ActivityType.NAVIGATION -> 116.dp
-        ActivityType.ALERT -> 104.dp
+        ActivityType.NAVIGATION -> 118.dp
+        ActivityType.SPEED -> 104.dp
+        ActivityType.CLIPBOARD -> 132.dp
+        ActivityType.MINDSPACE -> 88.dp
+        ActivityType.PRIVACY -> 92.dp
+        ActivityType.ALERT -> 148.dp
     }
 
     fun expandedHeightFor(type: ActivityType, calibration: CalibrationSettings): Dp =
@@ -107,11 +134,13 @@ object IslandDimensions {
 }
 
 /**
- * Pure Jetpack Compose implementation of the 4-state `islandcn` Dynamic Island:
- * - [IslandState.Idle]
- * - [IslandState.Compact]
- * - [IslandState.Split]
- * - [IslandState.Expanded]
+ * Pure Jetpack Compose 4-state `islandcn` Dynamic Island upgraded with:
+ * - 120Hz `Canvas` + `Animatable` radial ripples & breathing aura
+ * - OLED burn-in shift, Smart Auto-Dimming, and Android 12+ `RenderEffect` frosted blur
+ * - Interactive Media Seekbar + Palette album-art tint + Audio Output switcher
+ * - UPI Flash, Meeting Join, Grouped Message + Mute 1h, Quick-Reply chips, PNR/Tracking Copy
+ * - MindSpace smart auto-routing Save buttons + Detachable floating chip action
+ * - Horizontal pill swipe (skip track / cycle notifications) + idle cutout shortcuts
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -131,10 +160,36 @@ fun DynamicIslandComposable(
     onOpenActivity: (IslandActivity) -> Unit,
     modifier: Modifier = Modifier,
     onCopyOtp: (IslandActivity) -> Unit = {},
+    rippleTrigger: RippleTrigger = RippleTrigger(),
+    onSeekMedia: (IslandActivity, Long) -> Unit = { _, _ -> },
+    onOpenAudioOutput: () -> Unit = {},
+    onQuickReply: (IslandActivity, String) -> Unit = { _, _ -> },
+    onMutePackage1h: (IslandActivity) -> Unit = {},
+    onSaveToMindSpace: (IslandActivity) -> Unit = {},
+    onOpenUrl: (String?) -> Unit = {},
+    onShareText: (String?) -> Unit = {},
+    onCopyText: (String, String) -> Unit = { _, _ -> },
+    onCopyTracking: (IslandActivity) -> Unit = {},
+    onDetachActivity: (IslandActivity) -> Unit = {},
+    onSwipeHorizontal: (Boolean) -> Unit = {},
+    onIdleSingleTap: () -> Unit = {},
+    onIdleDoubleTap: () -> Unit = {},
+    onIdleLongPress: () -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
     val baseHeight = calibration.pillHeightDp.dp
     val idleWidth = calibration.pillWidthDp.dp
+
+    val burnInOffset by rememberBurnInOffset(
+        enabled = calibration.burnInProtectionEnabled && state is IslandState.Idle
+    )
+    val sleepActive = remember(calibration.sleepModeEnabled, calibration.sleepStartHour, calibration.sleepEndHour) {
+        ContextMonitor.isNightWindowActive(calibration)
+    }
+    val dimFactor by rememberAutoDimFactor(
+        enabled = calibration.autoDimEnabled,
+        sleepActive = sleepActive,
+    )
 
     val targetWidth = when (state) {
         is IslandState.Idle -> if (calibration.showIdleCutout) idleWidth else 0.dp
@@ -150,36 +205,23 @@ fun DynamicIslandComposable(
         is IslandState.Expanded -> IslandDimensions.expandedHeightFor(state.activity.type, calibration)
     }
 
-    // Smoothly transition corner radius between 50% pill (height/2) and user-configured Expanded radius.
     val targetCornerRadius = when (state) {
         is IslandState.Expanded -> calibration.expandedCornerRadiusDp.coerceIn(16, 36).dp
         else -> targetHeight / 2f
     }
 
-    val animatedWidth by animateDpAsState(
-        targetValue = targetWidth,
-        animationSpec = IslandContainerSpring,
-        label = "island_width",
-    )
-    val animatedHeight by animateDpAsState(
-        targetValue = targetHeight,
-        animationSpec = IslandContainerSpring,
-        label = "island_height",
-    )
-    val animatedCorner by animateDpAsState(
-        targetValue = targetCornerRadius,
-        animationSpec = IslandContainerSpring,
-        label = "island_corner",
-    )
+    val animatedWidth by animateDpAsState(targetValue = targetWidth, animationSpec = IslandContainerSpring, label = "w")
+    val animatedHeight by animateDpAsState(targetValue = targetHeight, animationSpec = IslandContainerSpring, label = "h")
+    val animatedCorner by animateDpAsState(targetValue = targetCornerRadius, animationSpec = IslandContainerSpring, label = "r")
     val bubbleSize by animateDpAsState(
         targetValue = if (state is IslandState.Split) baseHeight.coerceAtLeast(36.dp) else 0.dp,
         animationSpec = IslandContainerSpring,
-        label = "island_bubble_size",
+        label = "bs",
     )
     val bubbleGap by animateDpAsState(
         targetValue = if (state is IslandState.Split) IslandDimensions.SplitBubbleGap else 0.dp,
         animationSpec = IslandContainerSpring,
-        label = "island_bubble_gap",
+        label = "bg",
     )
 
     val safeWidth = animatedWidth.coerceAtLeast(0.dp)
@@ -197,34 +239,64 @@ fun DynamicIslandComposable(
     val borderAlpha = if (state is IslandState.Idle && !calibration.showIdleCutout) {
         0f
     } else {
-        (calibration.borderOpacityPercent.coerceIn(0, 40) / 100f)
+        (calibration.borderOpacityPercent.coerceIn(0, 40) / 100f) * dimFactor
     }
     val borderColor = Color.White.copy(alpha = borderAlpha)
     val elevation = if (state is IslandState.Expanded) 18.dp else 4.dp
 
+    val activeType = when (state) {
+        is IslandState.Compact -> state.activity.type
+        is IslandState.Split -> state.primary.type
+        is IslandState.Expanded -> state.activity.type
+        IslandState.Idle -> null
+    }
+
     var cumulativeDragY by remember { mutableFloatStateOf(0f) }
+    var cumulativeDragX by remember { mutableFloatStateOf(0f) }
 
     Row(
-        modifier = modifier.pointerInput(state, calibration.swipeUpToCollapse) {
-            if (!calibration.swipeUpToCollapse) return@pointerInput
-            detectVerticalDragGestures(
-                onDragStart = { cumulativeDragY = 0f },
-                onVerticalDrag = { _, dragAmount ->
-                    cumulativeDragY += dragAmount
-                    if (cumulativeDragY < -28f) {
-                        cumulativeDragY = 0f
-                        if (state is IslandState.Expanded) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSwipeUp()
+        modifier = modifier
+            .offset {
+                if (state is IslandState.Idle) burnInOffset else IntOffset.Zero
+            }
+            .pointerInput(state, calibration.swipeUpToCollapse) {
+                if (!calibration.swipeUpToCollapse) return@pointerInput
+                detectVerticalDragGestures(
+                    onDragStart = { cumulativeDragY = 0f },
+                    onVerticalDrag = { _, dragAmount ->
+                        cumulativeDragY += dragAmount
+                        if (cumulativeDragY < -28f) {
+                            cumulativeDragY = 0f
+                            if (state is IslandState.Expanded) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSwipeUp()
+                            }
                         }
-                    }
-                },
-            )
-        },
+                    },
+                )
+            }
+            .pointerInput(state, calibration.pillSwipeEnabled) {
+                if (!calibration.pillSwipeEnabled || state is IslandState.Idle) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragStart = { cumulativeDragX = 0f },
+                    onDragEnd = {
+                        if (cumulativeDragX > 52f) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSwipeHorizontal(false)
+                        } else if (cumulativeDragX < -52f) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSwipeHorizontal(true)
+                        }
+                        cumulativeDragX = 0f
+                    },
+                    onHorizontalDrag = { _, dragAmount ->
+                        cumulativeDragX += dragAmount
+                    },
+                )
+            },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
-        // Primary Dynamic Island Container
         Box(
             modifier = Modifier
                 .width(safeWidth)
@@ -236,28 +308,59 @@ fun DynamicIslandComposable(
                     spotColor = Color.Black.copy(alpha = 0.7f),
                 )
                 .clip(pillShape)
-                .background(IslandTokens.OledBlack.copy(alpha = bgAlpha))
-                .border(width = 1.dp, color = borderColor, shape = pillShape)
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    enabled = state !is IslandState.Idle,
+                    enabled = state !is IslandState.Idle || calibration.showIdleCutout,
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onTap()
+                        if (state is IslandState.Idle) onIdleSingleTap() else onTap()
                     },
+                    onDoubleClick = if (state is IslandState.Idle) {
+                        {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onIdleDoubleTap()
+                        }
+                    } else null,
                     onLongClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onLongPress()
+                        if (state is IslandState.Idle) onIdleLongPress() else onLongPress()
                     },
                 ),
             contentAlignment = Alignment.Center,
         ) {
+            // Subtle Android 12+ RenderEffect frosted glass backdrop behind expanded card
+            if (state is IslandState.Expanded && calibration.frostedBlurEnabled) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.White.copy(alpha = 0.05f * dimFactor))
+                        .frostedBackdrop(enabled = true, blurRadiusPx = 22f),
+                )
+            }
+
+            // OLED surface layer
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(IslandTokens.OledBlack.copy(alpha = bgAlpha))
+                    .border(width = 1.dp, color = borderColor, shape = pillShape),
+            )
+
+            // 120Hz radial ripple & breathing border aura
+            IslandRippleOverlay(
+                trigger = rippleTrigger,
+                rippleEnabled = calibration.rippleEnabled,
+                rippleStyle = calibration.rippleStyle,
+                activeType = activeType,
+                cornerRadius = safeCorner,
+                dimFactor = dimFactor,
+                modifier = Modifier.fillMaxSize(),
+            )
+
             AnimatedContent(
                 targetState = state,
-                transitionSpec = {
-                    fadeIn(tween(150)) togetherWith fadeOut(tween(100))
-                },
+                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
                 contentKey = { target ->
                     when (target) {
                         is IslandState.Idle -> "idle"
@@ -286,18 +389,27 @@ fun DynamicIslandComposable(
                         onPlayPause = { onPlayPause(current.activity) },
                         onSkipNext = { onSkipNext(current.activity) },
                         onSkipPrev = { onSkipPrev(current.activity) },
+                        onSeekMedia = { pos -> onSeekMedia(current.activity, pos) },
+                        onOpenAudioOutput = onOpenAudioOutput,
                         onAnswerCall = { onAnswerCall(current.activity) },
                         onDeclineCall = { onDeclineCall(current.activity) },
                         onDismiss = { onDismiss(current.activity) },
                         onOpenActivity = { onOpenActivity(current.activity) },
                         onSecondaryTap = onSecondaryTap,
                         onCopyOtp = { onCopyOtp(current.activity) },
+                        onQuickReply = { reply -> onQuickReply(current.activity, reply) },
+                        onMute1h = { onMutePackage1h(current.activity) },
+                        onSaveMindSpace = { onSaveToMindSpace(current.activity) },
+                        onOpenUrl = onOpenUrl,
+                        onShareText = onShareText,
+                        onCopyText = onCopyText,
+                        onCopyTracking = { onCopyTracking(current.activity) },
+                        onDetach = { onDetachActivity(current.activity) },
                     )
                 }
             }
         }
 
-        // Detached secondary circular bubble for Split state (ported from islandcn)
         AnimatedVisibility(
             visible = state is IslandState.Split,
             enter = fadeIn(tween(160)) + scaleIn(
@@ -333,7 +445,6 @@ private fun IdleContent(showDot: Boolean) {
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.CenterEnd,
     ) {
-        // Subtle cutout indicator dot tucked toward the trailing edge.
         Box(
             modifier = Modifier
                 .size(5.dp)
@@ -368,254 +479,141 @@ private fun CompactContent(
                 ) {
                     RecordingPulseDot(size = 8.dp)
                     if (!isSplitPrimary) {
-                        Text(
-                            text = "REC",
-                            color = IslandTokens.Red,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.6.sp,
-                        )
+                        Text("REC", color = IslandTokens.Red, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
                     }
                 }
             }
-
-            ActivityType.CALL -> {
-                ActivityArtworkBadge(
-                    activity = activity,
-                    size = 22.dp,
-                    cornerRadius = 11.dp,
-                    iconSize = 13.dp,
-                )
+            ActivityType.PRIVACY -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    RecordingPulseDot(size = 8.dp, color = accent)
+                }
             }
-
             else -> {
                 ActivityArtworkBadge(
                     activity = activity,
                     size = 22.dp,
                     cornerRadius = if (activity.type == ActivityType.MEDIA) 6.dp else 11.dp,
                     iconSize = 13.dp,
+                    accentOverride = accent,
                 )
             }
         }
 
         // Trailing slot
         when (activity.type) {
-            ActivityType.MEDIA -> {
-                IslandLevelMeter(
-                    active = activity.isPlaying,
-                    color = accent,
-                    barCount = 4,
-                    barWidth = 2.5.dp,
-                    barGap = 2.dp,
-                    height = 14.dp,
-                )
-            }
+            ActivityType.MEDIA -> IslandLevelMeter(active = activity.isPlaying, color = accent, barCount = 4, barWidth = 2.5.dp, barGap = 2.dp, height = 14.dp)
 
             ActivityType.TIMER -> {
                 val progress = timerProgress(activity, nowMs)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (!isSplitPrimary) {
-                        Text(
-                            text = formatActivityTime(activity, nowMs),
-                            color = IslandTokens.Orange,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
+                        Text(formatActivityTime(activity, nowMs), color = IslandTokens.Orange, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
-                    IslandProgressRing(
-                        progress = progress,
-                        color = IslandTokens.Orange,
-                        size = 18.dp,
-                        strokeWidth = 2.2.dp,
-                    )
+                    IslandProgressRing(progress = progress, color = IslandTokens.Orange, size = 18.dp, strokeWidth = 2.2.dp)
                 }
             }
 
             ActivityType.DELIVERY -> {
                 val progress = activity.clampedProgress ?: 0.65f
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (!isSplitPrimary && activity.subtitle.isNotBlank()) {
-                        Text(
-                            text = activity.subtitle.take(8),
-                            color = IslandTokens.Lagoon,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Text(activity.subtitle.take(8), color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    IslandProgressRing(
-                        progress = progress,
-                        color = IslandTokens.Lagoon,
-                        size = 18.dp,
-                        strokeWidth = 2.2.dp,
-                    )
+                    IslandProgressRing(progress = progress, color = accent, size = 18.dp, strokeWidth = 2.2.dp)
                 }
             }
 
             ActivityType.CALL -> {
                 if (activity.isIncomingCall) {
-                    IslandLevelMeter(
-                        active = true,
-                        color = IslandTokens.CallGreen,
-                        barCount = 3,
-                        height = 13.dp,
-                    )
+                    IslandLevelMeter(active = true, color = IslandTokens.CallGreen, barCount = 3, height = 13.dp)
                 } else {
-                    Text(
-                        text = formatActivityTime(activity, nowMs),
-                        color = IslandTokens.TalkGreen,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
+                    Text(formatActivityTime(activity, nowMs), color = IslandTokens.TalkGreen, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
 
-            ActivityType.RECORDING -> {
-                Text(
-                    text = formatActivityTime(activity, nowMs),
-                    color = IslandTokens.InkPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
-            }
+            ActivityType.RECORDING -> Text(formatActivityTime(activity, nowMs), color = IslandTokens.InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
 
             ActivityType.BATTERY -> {
-                val eventAccent = IslandTokens.accentFor(activity)
                 val progress = activity.clampedProgress ?: 0.5f
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (!isSplitPrimary) {
-                        Text(
-                            text = activity.title,
-                            color = eventAccent,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                        )
+                        Text(activity.title, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
-                    IslandProgressRing(
-                        progress = progress,
-                        color = eventAccent,
-                        size = 18.dp,
-                        strokeWidth = 2.4.dp,
-                    )
+                    IslandProgressRing(progress = progress, color = accent, size = 18.dp, strokeWidth = 2.4.dp)
                 }
             }
 
-            ActivityType.OTP -> {
-                Text(
-                    text = if (isSplitPrimary) "OTP" else activity.title,
-                    color = IslandTokens.Lagoon,
-                    fontSize = 13.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                )
-            }
+            ActivityType.UPI -> Text(
+                text = activity.upiAmount ?: activity.title,
+                color = accent,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+
+            ActivityType.OTP -> Text(
+                text = if (isSplitPrimary) "OTP" else activity.title,
+                color = accent,
+                fontSize = 13.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+
+            ActivityType.MEETING -> Text(if (isSplitPrimary) "Meet" else "Join", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            ActivityType.THERMAL -> Text(activity.title, color = IslandTokens.Red, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            ActivityType.SPEED -> Text(activity.title, color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            ActivityType.CLIPBOARD -> Text(if (activity.url != null) "Link" else "Copied", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            ActivityType.MINDSPACE -> Text("Saved ✓", color = IslandTokens.Lagoon, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            ActivityType.PRIVACY -> Text(activity.title.take(10), color = accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
 
             ActivityType.RINGER, ActivityType.FLASHLIGHT, ActivityType.CONNECTIVITY -> {
-                val eventAccent = IslandTokens.accentFor(activity)
-                val label = when (activity.type) {
-                    ActivityType.FLASHLIGHT -> "ON"
-                    else -> activity.title.take(10)
-                }
-                Text(
-                    text = label,
-                    color = eventAccent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                val label = if (activity.type == ActivityType.FLASHLIGHT) "ON" else activity.title.take(10)
+                Text(label, color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
             ActivityType.AUDIO_DEVICE -> {
-                val eventAccent = IslandTokens.accentFor(activity)
                 if (!isSplitPrimary) {
-                    Text(
-                        text = if (activity.statusTag == "disconnected") "Off" else activity.title.take(10),
-                        color = eventAccent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Text(if (activity.statusTag == "disconnected") "Off" else activity.title.take(10), color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(eventAccent),
-                    )
+                    Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(accent))
                 }
             }
 
             ActivityType.VOLUME -> {
-                val eventAccent = IslandTokens.accentFor(activity)
-                val progress = activity.clampedProgress ?: 0f
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (!isSplitPrimary) {
-                        IslandLinearProgress(
-                            progress = progress,
-                            color = eventAccent,
-                            height = 4.dp,
-                            modifier = Modifier.width(38.dp),
-                        )
+                        IslandLinearProgress(progress = activity.clampedProgress ?: 0f, color = accent, height = 4.dp, modifier = Modifier.width(38.dp))
                     }
-                    Text(
-                        text = activity.title,
-                        color = eventAccent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
+                    Text(activity.title, color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
 
             ActivityType.NAVIGATION -> {
                 val navLabel = activity.navDistance ?: activity.navEta ?: "NAV"
-                Text(
-                    text = if (isSplitPrimary) navLabel.take(6) else navLabel.take(10),
-                    color = accent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Text(if (isSplitPrimary) navLabel.take(6) else navLabel.take(10), color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
             ActivityType.ALERT -> {
                 if (!isSplitPrimary) {
-                    Text(
-                        text = activity.title.take(10),
-                        color = IslandTokens.InkPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(activity.title.take(8), color = IslandTokens.InkPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (activity.groupCount > 1) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(accent.copy(alpha = 0.25f))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                            ) {
+                                Text("+${activity.groupCount}", color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 } else {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(accent),
-                    )
+                    Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(accent))
                 }
             }
         }
@@ -629,7 +627,7 @@ private fun SecondarySplitBubble(
     onClick: () -> Unit,
 ) {
     val nowMs by rememberNowMs(intervalMs = if (activity.type == ActivityType.TIMER) 350L else 1_500L)
-    val accent = IslandTokens.accentFor(activity.type)
+    val accent = IslandTokens.accentFor(activity)
 
     Box(
         modifier = Modifier
@@ -638,53 +636,18 @@ private fun SecondarySplitBubble(
             .clip(CircleShape)
             .background(IslandTokens.OledBlack)
             .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            ),
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         when (activity.type) {
             ActivityType.TIMER, ActivityType.DELIVERY -> {
-                IslandProgressRing(
-                    progress = timerProgress(activity, nowMs),
-                    color = accent,
-                    size = (size - 8.dp).coerceAtLeast(22.dp),
-                    strokeWidth = 2.2.dp,
-                ) {
-                    Icon(
-                        imageVector = iconForActivity(activity.type),
-                        contentDescription = activity.title,
-                        tint = accent,
-                        modifier = Modifier.size(13.dp),
-                    )
+                IslandProgressRing(progress = timerProgress(activity, nowMs), color = accent, size = (size - 8.dp).coerceAtLeast(22.dp), strokeWidth = 2.2.dp) {
+                    Icon(iconForActivity(activity), contentDescription = activity.title, tint = accent, modifier = Modifier.size(13.dp))
                 }
             }
-
-            ActivityType.MEDIA -> {
-                IslandLevelMeter(
-                    active = activity.isPlaying,
-                    color = accent,
-                    barCount = 3,
-                    barWidth = 2.5.dp,
-                    barGap = 2.dp,
-                    height = 13.dp,
-                )
-            }
-
-            ActivityType.RECORDING -> {
-                RecordingPulseDot(size = 10.dp)
-            }
-
-            else -> {
-                ActivityArtworkBadge(
-                    activity = activity,
-                    size = 24.dp,
-                    cornerRadius = 12.dp,
-                    iconSize = 14.dp,
-                )
-            }
+            ActivityType.MEDIA -> IslandLevelMeter(active = activity.isPlaying, color = accent, barCount = 3, barWidth = 2.5.dp, barGap = 2.dp, height = 13.dp)
+            ActivityType.RECORDING, ActivityType.PRIVACY -> RecordingPulseDot(size = 10.dp, color = accent)
+            else -> ActivityArtworkBadge(activity = activity, size = 24.dp, cornerRadius = 12.dp, iconSize = 14.dp, accentOverride = accent)
         }
     }
 }
@@ -697,15 +660,31 @@ private fun ExpandedContent(
     onPlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrev: () -> Unit,
+    onSeekMedia: (Long) -> Unit,
+    onOpenAudioOutput: () -> Unit,
     onAnswerCall: () -> Unit,
     onDeclineCall: () -> Unit,
     onDismiss: () -> Unit,
     onOpenActivity: () -> Unit,
     onSecondaryTap: () -> Unit,
     onCopyOtp: () -> Unit,
+    onQuickReply: (String) -> Unit,
+    onMute1h: () -> Unit,
+    onSaveMindSpace: () -> Unit,
+    onOpenUrl: (String?) -> Unit,
+    onShareText: (String?) -> Unit,
+    onCopyText: (String, String) -> Unit,
+    onCopyTracking: () -> Unit,
+    onDetach: () -> Unit,
 ) {
     val nowMs by rememberNowMs(intervalMs = if (activity.type == ActivityType.TIMER || activity.type == ActivityType.CALL || activity.type == ActivityType.RECORDING) 250L else 1_000L)
-    val accentOverride = IslandTokens.accentFor(activity, calibration.expandAccentMode)
+    val accent = IslandTokens.accentFor(activity, calibration.expandAccentMode)
+    val canDetach = calibration.detachableChipEnabled && (
+        activity.type == ActivityType.TIMER ||
+            activity.type == ActivityType.CALL ||
+            activity.type == ActivityType.SPEED ||
+            activity.type == ActivityType.NAVIGATION
+        )
 
     Box(
         modifier = Modifier
@@ -713,99 +692,55 @@ private fun ExpandedContent(
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         when (activity.type) {
-            ActivityType.CALL -> ExpandedCallCard(
-                activity = activity,
-                nowMs = nowMs,
-                onAnswer = onAnswerCall,
-                onDecline = onDeclineCall,
-                onOpen = onOpenActivity,
-            )
-
-            ActivityType.MEDIA -> ExpandedMediaCard(
-                activity = activity,
-                onPlayPause = onPlayPause,
-                onSkipNext = onSkipNext,
-                onSkipPrev = onSkipPrev,
-                onDismiss = onDismiss,
-                onOpen = onOpenActivity,
-            )
-
-            ActivityType.TIMER -> ExpandedTimerCard(
-                activity = activity,
-                nowMs = nowMs,
-                onDismiss = onDismiss,
-            )
-
-            ActivityType.DELIVERY -> ExpandedDeliveryCard(
-                activity = activity,
-                onDismiss = onDismiss,
-                onOpen = onOpenActivity,
-            )
-
-            ActivityType.NAVIGATION -> ExpandedNavigationCard(
-                activity = activity,
-                accent = accentOverride,
-                onOpen = onOpenActivity,
-                onDismiss = onDismiss,
-            )
-
-            ActivityType.RECORDING -> ExpandedRecordingCard(
-                activity = activity,
-                nowMs = nowMs,
-                onStop = onDismiss,
-            )
-
-            ActivityType.OTP -> ExpandedOtpCard(
-                activity = activity,
-                onCopy = onCopyOtp,
-                onDismiss = onDismiss,
-            )
-
-            ActivityType.BATTERY -> ExpandedBatteryCard(
-                activity = activity,
-                onDismiss = onDismiss,
-            )
-
-            ActivityType.FLASHLIGHT -> ExpandedFlashlightCard(
-                activity = activity,
-                onTurnOff = onDismiss,
-            )
-
-            ActivityType.AUDIO_DEVICE,
-            ActivityType.RINGER,
-            ActivityType.VOLUME,
-            ActivityType.CONNECTIVITY -> ExpandedSystemEventCard(
-                activity = activity,
-                onDismiss = onDismiss,
-                accentOverride = accentOverride,
-            )
-
-            ActivityType.ALERT -> ExpandedAlertCard(
-                activity = activity,
-                onDismiss = onDismiss,
-                onOpen = onOpenActivity,
-                accentOverride = accentOverride,
-            )
+            ActivityType.CALL -> ExpandedCallCard(activity, nowMs, onAnswerCall, onDeclineCall, onOpenActivity)
+            ActivityType.MEDIA -> ExpandedMediaCard(activity, accent, onPlayPause, onSkipNext, onSkipPrev, onSeekMedia, onOpenAudioOutput, onDismiss, onOpenActivity)
+            ActivityType.TIMER -> ExpandedTimerCard(activity, nowMs, onDismiss)
+            ActivityType.DELIVERY -> ExpandedDeliveryCard(activity, accent, calibration.mindSpaceEnabled, onSaveMindSpace, onCopyTracking, onDismiss, onOpenActivity)
+            ActivityType.NAVIGATION -> ExpandedNavigationCard(activity, accent, calibration.mindSpaceEnabled, onSaveMindSpace, onOpenActivity, onDismiss)
+            ActivityType.RECORDING -> ExpandedRecordingCard(activity, nowMs, onDismiss)
+            ActivityType.OTP -> ExpandedOtpCard(activity, onCopyOtp, onDismiss)
+            ActivityType.UPI -> ExpandedUpiCard(activity, accent, calibration.mindSpaceEnabled, onSaveMindSpace, onDismiss)
+            ActivityType.MEETING -> ExpandedMeetingCard(activity, accent, calibration.mindSpaceEnabled, { onOpenUrl(activity.meetingUrl) }, onSaveMindSpace, onDismiss)
+            ActivityType.THERMAL -> ExpandedSystemEventCard(activity, onDismiss, IslandTokens.Red)
+            ActivityType.BATTERY -> ExpandedBatteryCard(activity, onDismiss)
+            ActivityType.FLASHLIGHT -> ExpandedFlashlightCard(activity, onDismiss)
+            ActivityType.CLIPBOARD -> ExpandedClipboardCard(activity, accent, calibration.mindSpaceEnabled, onOpenUrl, onShareText, onCopyText, onSaveMindSpace, onDismiss)
+            ActivityType.MINDSPACE -> ExpandedMindSpaceConfirmCard(activity)
+            ActivityType.SPEED, ActivityType.PRIVACY, ActivityType.AUDIO_DEVICE,
+            ActivityType.RINGER, ActivityType.VOLUME, ActivityType.CONNECTIVITY -> ExpandedSystemEventCard(activity, onDismiss, accent)
+            ActivityType.ALERT -> ExpandedAlertCard(activity, accent, calibration.mindSpaceEnabled, onQuickReply, onMute1h, onCopyTracking, onSaveMindSpace, onDismiss, onOpenActivity)
         }
 
-        // Small chip indicator when a second activity is queued in the background
-        if (calibration.showSecondaryChip && secondary != null && activity.type != ActivityType.CALL) {
-            val secAccent = IslandTokens.accentFor(secondary, calibration.expandAccentMode)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .size(20.dp)
-                    .clip(CircleShape)
-                    .background(secAccent.copy(alpha = 0.22f))
-                    .clickable(onClick = onSecondaryTap),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = iconForActivity(secondary),
-                    contentDescription = "Switch to ${secondary.title}",
-                    tint = secAccent,
-                    modifier = Modifier.size(12.dp),
-                )
+        // Top-right mini controls: Detach chip + Secondary Split switch chip
+        Row(
+            modifier = Modifier.align(Alignment.TopEnd),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (canDetach) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(IslandTokens.Fill)
+                        .clickable(onClick = onDetach),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.PushPin, contentDescription = "Pin floating chip", tint = IslandTokens.InkSecondary, modifier = Modifier.size(11.dp))
+                }
+            }
+            if (calibration.showSecondaryChip && secondary != null && activity.type != ActivityType.CALL) {
+                val secAccent = IslandTokens.accentFor(secondary, calibration.expandAccentMode)
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(secAccent.copy(alpha = 0.22f))
+                        .clickable(onClick = onSecondaryTap),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(iconForActivity(secondary), contentDescription = "Switch to ${secondary.title}", tint = secAccent, modifier = Modifier.size(12.dp))
+                }
             }
         }
     }
@@ -819,64 +754,21 @@ private fun ExpandedCallCard(
     onDecline: () -> Unit,
     onOpen: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxSize(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        ActivityArtworkBadge(
-            activity = activity,
-            size = 48.dp,
-            cornerRadius = 24.dp,
-            iconSize = 24.dp,
-            modifier = Modifier.clickable(onClick = onOpen),
-        )
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .clickable(onClick = onOpen),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
+    Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        ActivityArtworkBadge(activity = activity, size = 48.dp, cornerRadius = 24.dp, iconSize = 24.dp, modifier = Modifier.clickable(onClick = onOpen))
+        Column(modifier = Modifier.weight(1f).clickable(onClick = onOpen), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = if (activity.isIncomingCall) {
-                    activity.subtitle.ifBlank { "Incoming call" }
-                } else {
-                    formatActivityTime(activity, nowMs)
-                },
+                text = if (activity.isIncomingCall) activity.subtitle.ifBlank { "Incoming call" } else formatActivityTime(activity, nowMs),
                 color = if (activity.isIncomingCall) IslandTokens.InkSecondary else IslandTokens.TalkGreen,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
             )
-            Text(
-                text = activity.title,
-                color = IslandTokens.InkPrimary,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-
-        RoundActionButton(
-            icon = Icons.Rounded.CallEnd,
-            contentDescription = activity.declineLabel,
-            background = IslandTokens.CallRed,
-            iconTint = Color.White,
-            size = 46.dp,
-            onClick = onDecline,
-        )
-
+        RoundActionButton(Icons.Rounded.CallEnd, activity.declineLabel, IslandTokens.CallRed, Color.White, 46.dp, onDecline)
         if (activity.isIncomingCall) {
-            RoundActionButton(
-                icon = Icons.Rounded.Call,
-                contentDescription = activity.answerLabel,
-                background = IslandTokens.CallGreen,
-                iconTint = Color.White,
-                size = 46.dp,
-                onClick = onAnswer,
-            )
+            RoundActionButton(Icons.Rounded.Call, activity.answerLabel, IslandTokens.CallGreen, Color.White, 46.dp, onAnswer)
         }
     }
 }
@@ -884,617 +776,315 @@ private fun ExpandedCallCard(
 @Composable
 private fun ExpandedMediaCard(
     activity: IslandActivity,
+    accent: Color,
     onPlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrev: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onOpenAudioOutput: () -> Unit,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
 ) {
-    val progress = activity.clampedProgress ?: 0.35f
+    val duration = activity.durationMs.coerceAtLeast(0L)
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(activity.clampedProgress ?: 0f) }
+    val displayFraction = if (dragging) dragFraction else (activity.clampedProgress ?: 0f)
 
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(end = 24.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            ActivityArtworkBadge(
-                activity = activity,
-                size = 50.dp,
-                cornerRadius = 12.dp,
-                iconSize = 24.dp,
-                modifier = Modifier.clickable(onClick = onOpen),
-            )
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(onClick = onOpen),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = activity.title,
-                    color = IslandTokens.InkPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = activity.subtitle.ifBlank { "Playing" },
-                    color = IslandTokens.InkSecondary,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+        Row(modifier = Modifier.fillMaxWidth().padding(end = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ActivityArtworkBadge(activity = activity, size = 50.dp, cornerRadius = 12.dp, iconSize = 24.dp, accentOverride = accent, modifier = Modifier.clickable(onClick = onOpen))
+            Column(modifier = Modifier.weight(1f).clickable(onClick = onOpen), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(activity.subtitle.ifBlank { "Playing" }, color = IslandTokens.InkSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-
-            IslandLevelMeter(
-                active = activity.isPlaying,
-                color = IslandTokens.Pink,
-                barCount = 5,
-                barWidth = 3.dp,
-                barGap = 2.dp,
-                height = 18.dp,
-            )
+            IslandLevelMeter(active = activity.isPlaying, color = accent, barCount = 5, barWidth = 3.dp, barGap = 2.dp, height = 18.dp)
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = formatClockMs(activity.positionMs),
-                color = IslandTokens.InkTertiary,
-                fontSize = 11.sp,
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(formatClockMs(if (dragging && duration > 0L) (dragFraction * duration).toLong() else activity.positionMs), color = IslandTokens.InkTertiary, fontSize = 10.sp)
+            Slider(
+                value = displayFraction.coerceIn(0f, 1f),
+                onValueChange = {
+                    dragging = true
+                    dragFraction = it
+                },
+                onValueChangeFinished = {
+                    if (duration > 0L) onSeek((dragFraction * duration).toLong())
+                    dragging = false
+                },
+                colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = IslandTokens.Track),
+                modifier = Modifier.weight(1f).height(24.dp),
             )
-            IslandLinearProgress(
-                progress = progress,
-                color = IslandTokens.InkPrimary,
-                height = 4.dp,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = if (activity.durationMs > 0L) formatClockMs(activity.durationMs) else "--:--",
-                color = IslandTokens.InkTertiary,
-                fontSize = 11.sp,
-            )
+            Text(if (duration > 0L) formatClockMs(duration) else "--:--", color = IslandTokens.InkTertiary, fontSize = 10.sp)
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            RoundActionButton(
-                icon = Icons.Rounded.Close,
-                contentDescription = "Dismiss media",
-                background = IslandTokens.Fill,
-                iconTint = IslandTokens.InkSecondary,
-                size = 34.dp,
-                onClick = onDismiss,
-            )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.SkipPrevious,
-                    contentDescription = "Previous track",
-                    tint = IslandTokens.InkPrimary,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onSkipPrev)
-                        .padding(2.dp),
-                )
-                RoundActionButton(
-                    icon = if (activity.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (activity.isPlaying) "Pause" else "Play",
-                    background = Color.White,
-                    iconTint = Color.Black,
-                    size = 40.dp,
-                    onClick = onPlayPause,
-                )
-                Icon(
-                    imageVector = Icons.Rounded.SkipNext,
-                    contentDescription = "Next track",
-                    tint = IslandTokens.InkPrimary,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onSkipNext)
-                        .padding(2.dp),
-                )
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            RoundActionButton(Icons.Rounded.Close, "Dismiss media", IslandTokens.Fill, IslandTokens.InkSecondary, 34.dp, onDismiss)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                Icon(Icons.Rounded.SkipPrevious, "Previous", tint = IslandTokens.InkPrimary, modifier = Modifier.size(28.dp).clip(CircleShape).clickable(onClick = onSkipPrev).padding(2.dp))
+                RoundActionButton(if (activity.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (activity.isPlaying) "Pause" else "Play", accent, Color.Black, 42.dp, onPlayPause)
+                Icon(Icons.Rounded.SkipNext, "Next", tint = IslandTokens.InkPrimary, modifier = Modifier.size(28.dp).clip(CircleShape).clickable(onClick = onSkipNext).padding(2.dp))
             }
-
-            Spacer(modifier = Modifier.size(34.dp))
+            RoundActionButton(Icons.Rounded.SpeakerGroup, "Audio output", IslandTokens.Fill, accent, 34.dp, onOpenAudioOutput)
         }
     }
 }
 
 @Composable
-private fun ExpandedTimerCard(
-    activity: IslandActivity,
-    nowMs: Long,
-    onDismiss: () -> Unit,
-) {
+private fun ExpandedTimerCard(activity: IslandActivity, nowMs: Long, onDismiss: () -> Unit) {
     val progress = timerProgress(activity, nowMs)
-    Row(
-        modifier = Modifier.fillMaxSize(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        IslandProgressRing(
-            progress = progress,
-            color = IslandTokens.Orange,
-            size = 54.dp,
-            strokeWidth = 4.dp,
-        ) {
-            Icon(
-                imageVector = iconForActivity(ActivityType.TIMER),
-                contentDescription = null,
-                tint = IslandTokens.Orange,
-                modifier = Modifier.size(22.dp),
-            )
+    Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        IslandProgressRing(progress = progress, color = IslandTokens.Orange, size = 54.dp, strokeWidth = 4.dp) {
+            Icon(iconForActivity(ActivityType.TIMER), null, tint = IslandTokens.Orange, modifier = Modifier.size(22.dp))
         }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = activity.title,
-                color = IslandTokens.InkSecondary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = formatActivityTime(activity, nowMs),
-                color = IslandTokens.Orange,
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.8).sp,
-                maxLines = 1,
-            )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(activity.title, color = IslandTokens.InkSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(formatActivityTime(activity, nowMs), color = IslandTokens.Orange, fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp, maxLines = 1)
         }
-
-        RoundActionButton(
-            icon = Icons.Rounded.Close,
-            contentDescription = "Dismiss timer",
-            background = IslandTokens.Orange.copy(alpha = 0.22f),
-            iconTint = IslandTokens.Orange,
-            size = 44.dp,
-            onClick = onDismiss,
-        )
+        RoundActionButton(Icons.Rounded.Close, "Dismiss timer", IslandTokens.Orange.copy(alpha = 0.22f), IslandTokens.Orange, 44.dp, onDismiss)
     }
 }
 
 @Composable
 private fun ExpandedDeliveryCard(
     activity: IslandActivity,
+    accent: Color,
+    mindSpaceEnabled: Boolean,
+    onSaveMindSpace: () -> Unit,
+    onCopyTracking: () -> Unit,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
 ) {
     val progress = activity.clampedProgress ?: 0.65f
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(end = 24.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            ActivityArtworkBadge(
-                activity = activity,
-                size = 46.dp,
-                cornerRadius = 14.dp,
-                iconSize = 22.dp,
-                modifier = Modifier.clickable(onClick = onOpen),
-            )
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(onClick = onOpen),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = activity.title,
-                    color = IslandTokens.InkPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = activity.subtitle.ifBlank { "On the way" },
-                    color = IslandTokens.Lagoon,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+        Row(modifier = Modifier.fillMaxWidth().padding(end = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ActivityArtworkBadge(activity = activity, size = 44.dp, cornerRadius = 14.dp, iconSize = 22.dp, accentOverride = accent, modifier = Modifier.clickable(onClick = onOpen))
+            Column(modifier = Modifier.weight(1f).clickable(onClick = onOpen), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(activity.subtitle.ifBlank { "On the way" }, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-
-            RoundActionButton(
-                icon = Icons.Rounded.Close,
-                contentDescription = "Dismiss delivery",
-                background = IslandTokens.Fill,
-                iconTint = IslandTokens.InkSecondary,
-                size = 34.dp,
-                onClick = onDismiss,
-            )
+            RoundActionButton(Icons.Rounded.Close, "Dismiss delivery", IslandTokens.Fill, IslandTokens.InkSecondary, 32.dp, onDismiss)
         }
-
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            IslandLinearProgress(
-                progress = progress,
-                color = IslandTokens.Lagoon,
-                height = 6.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "Dispatched",
-                    color = IslandTokens.InkTertiary,
-                    fontSize = 11.sp,
-                )
-                Text(
-                    text = "${(progress * 100).toInt()}%",
-                    color = IslandTokens.Lagoon,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "Arriving",
-                    color = IslandTokens.InkTertiary,
-                    fontSize = 11.sp,
-                )
+        IslandLinearProgress(progress = progress, color = accent, height = 5.dp, modifier = Modifier.fillMaxWidth())
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!activity.trackingId.isNullOrBlank()) {
+                MiniActionPill("Copy ${activity.trackingId.take(10)}", Icons.Rounded.ContentCopy, accent, onCopyTracking)
+            } else {
+                Text("${(progress * 100).toInt()}% complete", color = IslandTokens.InkTertiary, fontSize = 11.sp)
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            if (mindSpaceEnabled) {
+                MiniActionPill("Save", Icons.Rounded.AutoAwesome, IslandTokens.Lagoon, onSaveMindSpace)
             }
         }
     }
 }
 
 @Composable
-private fun ExpandedRecordingCard(
+private fun ExpandedUpiCard(
     activity: IslandActivity,
-    nowMs: Long,
-    onStop: () -> Unit,
+    accent: Color,
+    mindSpaceEnabled: Boolean,
+    onSaveMindSpace: () -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxSize(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(46.dp)
-                .clip(CircleShape)
-                .background(IslandTokens.Red.copy(alpha = 0.20f)),
-            contentAlignment = Alignment.Center,
-        ) {
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ActivityArtworkBadge(activity = activity, size = 46.dp, cornerRadius = 23.dp, iconSize = 24.dp, accentOverride = accent)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(activity.upiAmount ?: activity.title, color = accent, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(activity.subtitle, color = IslandTokens.InkSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            RoundActionButton(Icons.Rounded.Close, "Dismiss UPI", IslandTokens.Fill, IslandTokens.InkSecondary, 34.dp, onDismiss)
+        }
+        if (mindSpaceEnabled) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                MiniActionPill("Save to Bills & Receipts", Icons.Rounded.AutoAwesome, IslandTokens.Lagoon, onSaveMindSpace)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpandedMeetingCard(
+    activity: IslandActivity,
+    accent: Color,
+    mindSpaceEnabled: Boolean,
+    onJoin: () -> Unit,
+    onSaveMindSpace: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+        Row(modifier = Modifier.fillMaxWidth().padding(end = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ActivityArtworkBadge(activity = activity, size = 44.dp, cornerRadius = 14.dp, iconSize = 22.dp, accentOverride = accent)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(activity.subtitle, color = IslandTokens.InkSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            RoundActionButton(Icons.Rounded.Close, "Dismiss meeting", IslandTokens.Fill, IslandTokens.InkSecondary, 32.dp, onDismiss)
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            MiniActionPill("Join Meeting", Icons.Rounded.VideoCall, accent, onJoin, filled = true)
+            Spacer(modifier = Modifier.weight(1f))
+            if (mindSpaceEnabled) {
+                MiniActionPill("Save to Events", Icons.Rounded.AutoAwesome, IslandTokens.Lagoon, onSaveMindSpace)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpandedClipboardCard(
+    activity: IslandActivity,
+    accent: Color,
+    mindSpaceEnabled: Boolean,
+    onOpenUrl: (String?) -> Unit,
+    onShareText: (String?) -> Unit,
+    onCopyText: (String, String) -> Unit,
+    onSaveMindSpace: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val folder = MindSpaceBridge.suggestFolder(activity)
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ActivityArtworkBadge(activity = activity, size = 40.dp, cornerRadius = 12.dp, iconSize = 20.dp, accentOverride = accent)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(activity.subtitle, color = IslandTokens.InkSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            RoundActionButton(Icons.Rounded.Close, "Dismiss", IslandTokens.Fill, IslandTokens.InkSecondary, 32.dp, onDismiss)
+        }
+        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!activity.url.isNullOrBlank()) {
+                MiniActionPill("Open Link", Icons.Rounded.OpenInBrowser, accent, { onOpenUrl(activity.url) }, filled = true)
+            }
+            MiniActionPill("Share", Icons.Rounded.Share, IslandTokens.InkPrimary, { onShareText(activity.clipboardText) })
+            MiniActionPill("Copy", Icons.Rounded.ContentCopy, IslandTokens.InkSecondary, { activity.clipboardText?.let { onCopyText(it, "Clipboard") } })
+            if (mindSpaceEnabled) {
+                MiniActionPill("Save → ${folder.substringBefore(" ")}", Icons.Rounded.AutoAwesome, IslandTokens.Lagoon, onSaveMindSpace)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpandedMindSpaceConfirmCard(activity: IslandActivity) {
+    Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        ActivityArtworkBadge(activity = activity, size = 44.dp, cornerRadius = 22.dp, iconSize = 22.dp, accentOverride = IslandTokens.Lagoon)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(activity.title, color = IslandTokens.Lagoon, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(activity.subtitle, color = IslandTokens.InkSecondary, fontSize = 12.sp, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun ExpandedRecordingCard(activity: IslandActivity, nowMs: Long, onStop: () -> Unit) {
+    Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(modifier = Modifier.size(46.dp).clip(CircleShape).background(IslandTokens.Red.copy(alpha = 0.20f)), contentAlignment = Alignment.Center) {
             RecordingPulseDot(size = 16.dp)
         }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = activity.title,
-                    color = IslandTokens.InkPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = formatActivityTime(activity, nowMs),
-                    color = IslandTokens.Red,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(formatActivityTime(activity, nowMs), color = IslandTokens.Red, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
-            IslandLevelMeter(
-                active = true,
-                color = IslandTokens.Red,
-                barCount = 12,
-                barWidth = 3.dp,
-                barGap = 3.dp,
-                height = 18.dp,
-            )
+            IslandLevelMeter(active = true, color = IslandTokens.Red, barCount = 12, barWidth = 3.dp, barGap = 3.dp, height = 18.dp)
         }
-
-        RoundActionButton(
-            icon = Icons.Rounded.Stop,
-            contentDescription = "Stop recording",
-            background = IslandTokens.Red,
-            iconTint = Color.White,
-            size = 44.dp,
-            onClick = onStop,
-        )
+        RoundActionButton(Icons.Rounded.Stop, "Stop recording", IslandTokens.Red, Color.White, 44.dp, onStop)
     }
 }
 
 @Composable
 private fun ExpandedAlertCard(
     activity: IslandActivity,
+    accent: Color,
+    mindSpaceEnabled: Boolean,
+    onQuickReply: (String) -> Unit,
+    onMute1h: () -> Unit,
+    onCopyTracking: () -> Unit,
+    onSaveMindSpace: () -> Unit,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
-    accentOverride: Color? = null,
 ) {
-    Row(
-        modifier = Modifier.fillMaxSize(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        ActivityArtworkBadge(
-            activity = activity,
-            size = 46.dp,
-            cornerRadius = 14.dp,
-            iconSize = 22.dp,
-            accentOverride = accentOverride,
-            modifier = Modifier.clickable(onClick = onOpen),
-        )
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+        Row(modifier = Modifier.fillMaxWidth().padding(end = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ActivityArtworkBadge(activity = activity, size = 42.dp, cornerRadius = 13.dp, iconSize = 20.dp, accentOverride = accent, modifier = Modifier.clickable(onClick = onOpen))
+            Column(modifier = Modifier.weight(1f).clickable(onClick = onOpen), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (activity.groupCount > 1) {
+                        Box(modifier = Modifier.clip(CircleShape).background(accent.copy(alpha = 0.22f)).padding(horizontal = 6.dp, vertical = 1.dp)) {
+                            Text("+${activity.groupCount} msgs", color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                if (activity.subtitle.isNotBlank()) {
+                    Text(activity.subtitle, color = IslandTokens.InkSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            RoundActionButton(Icons.Rounded.Close, "Dismiss alert", IslandTokens.Fill, IslandTokens.InkSecondary, 32.dp, onDismiss)
+        }
 
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .clickable(onClick = onOpen),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = activity.title,
-                color = IslandTokens.InkPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (activity.subtitle.isNotBlank()) {
-                Text(
-                    text = activity.subtitle,
-                    color = IslandTokens.InkSecondary,
-                    fontSize = 13.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        // Contextual Quick Replies, Tracking/PNR, Mute 1h, MindSpace Save
+        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            activity.quickReplies.forEach { reply ->
+                MiniActionPill(reply, null, accent, { onQuickReply(reply) })
+            }
+            if (!activity.trackingId.isNullOrBlank()) {
+                MiniActionPill("PNR ${activity.trackingId.take(10)}", Icons.Rounded.ContentCopy, IslandTokens.Lagoon, onCopyTracking)
+            }
+            if (activity.groupCount > 1) {
+                MiniActionPill("Mute 1h", Icons.AutoMirrored.Rounded.VolumeOff, IslandTokens.Orange, onMute1h)
+            }
+            if (mindSpaceEnabled && (activity.url != null || activity.trackingId != null)) {
+                MiniActionPill("Save", Icons.Rounded.AutoAwesome, IslandTokens.Lagoon, onSaveMindSpace)
             }
         }
-
-        RoundActionButton(
-            icon = Icons.Rounded.Close,
-            contentDescription = "Dismiss alert",
-            background = IslandTokens.Fill,
-            iconTint = IslandTokens.InkSecondary,
-            size = 36.dp,
-            onClick = onDismiss,
-        )
     }
 }
 
 @Composable
-private fun ExpandedOtpCard(
-    activity: IslandActivity,
-    onCopy: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxSize(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        ActivityArtworkBadge(
-            activity = activity,
-            size = 46.dp,
-            cornerRadius = 14.dp,
-            iconSize = 22.dp,
-        )
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = activity.subtitle.ifBlank { "Verification code" },
-                color = IslandTokens.InkSecondary,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = activity.otpCode ?: activity.title,
-                color = IslandTokens.Lagoon,
-                fontSize = 26.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 2.sp,
-                maxLines = 1,
-            )
+private fun ExpandedOtpCard(activity: IslandActivity, onCopy: () -> Unit, onDismiss: () -> Unit) {
+    Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        ActivityArtworkBadge(activity = activity, size = 46.dp, cornerRadius = 14.dp, iconSize = 22.dp)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(activity.subtitle.ifBlank { "Verification code" }, color = IslandTokens.InkSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(activity.otpCode ?: activity.title, color = IslandTokens.Lagoon, fontSize = 26.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, letterSpacing = 2.sp, maxLines = 1)
         }
-
-        Row(
-            modifier = Modifier
-                .clip(CircleShape)
-                .background(IslandTokens.Lagoon)
-                .clickable(onClick = onCopy)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.ContentCopy,
-                contentDescription = "Copy OTP",
-                tint = Color.Black,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = "Copy",
-                color = Color.Black,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-
-        RoundActionButton(
-            icon = Icons.Rounded.Close,
-            contentDescription = "Dismiss OTP",
-            background = IslandTokens.Fill,
-            iconTint = IslandTokens.InkSecondary,
-            size = 34.dp,
-            onClick = onDismiss,
-        )
+        MiniActionPill("Copy", Icons.Rounded.ContentCopy, IslandTokens.Lagoon, onCopy, filled = true)
+        RoundActionButton(Icons.Rounded.Close, "Dismiss OTP", IslandTokens.Fill, IslandTokens.InkSecondary, 34.dp, onDismiss)
     }
 }
 
 @Composable
-private fun ExpandedBatteryCard(
-    activity: IslandActivity,
-    onDismiss: () -> Unit,
-) {
+private fun ExpandedBatteryCard(activity: IslandActivity, onDismiss: () -> Unit) {
     val accent = IslandTokens.accentFor(activity)
     val progress = activity.clampedProgress ?: 0.5f
-
-    Row(
-        modifier = Modifier.fillMaxSize(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        IslandProgressRing(
-            progress = progress,
-            color = accent,
-            size = 54.dp,
-            strokeWidth = 4.5.dp,
-        ) {
-            Icon(
-                imageVector = iconForActivity(activity),
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(22.dp),
-            )
+    Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        IslandProgressRing(progress = progress, color = accent, size = 54.dp, strokeWidth = 4.5.dp) {
+            Icon(iconForActivity(activity), null, tint = accent, modifier = Modifier.size(22.dp))
         }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = activity.title,
-                    color = accent,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                )
-                Text(
-                    text = activity.subtitle,
-                    color = IslandTokens.InkSecondary,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(activity.title, color = accent, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(activity.subtitle, color = IslandTokens.InkSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 3.dp))
             }
-            IslandLinearProgress(
-                progress = progress,
-                color = accent,
-                height = 5.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            IslandLinearProgress(progress = progress, color = accent, height = 5.dp, modifier = Modifier.fillMaxWidth())
         }
-
-        RoundActionButton(
-            icon = Icons.Rounded.Close,
-            contentDescription = "Dismiss battery",
-            background = IslandTokens.Fill,
-            iconTint = IslandTokens.InkSecondary,
-            size = 34.dp,
-            onClick = onDismiss,
-        )
+        RoundActionButton(Icons.Rounded.Close, "Dismiss battery", IslandTokens.Fill, IslandTokens.InkSecondary, 34.dp, onDismiss)
     }
 }
 
 @Composable
-private fun ExpandedFlashlightCard(
-    activity: IslandActivity,
-    onTurnOff: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxSize(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        ActivityArtworkBadge(
-            activity = activity,
-            size = 46.dp,
-            cornerRadius = 23.dp,
-            iconSize = 22.dp,
-        )
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = activity.title,
-                color = IslandTokens.Yellow,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
-            Text(
-                text = activity.subtitle.ifBlank { "Rear torch active" },
-                color = IslandTokens.InkSecondary,
-                fontSize = 13.sp,
-                maxLines = 1,
-            )
+private fun ExpandedFlashlightCard(activity: IslandActivity, onTurnOff: () -> Unit) {
+    Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        ActivityArtworkBadge(activity = activity, size = 46.dp, cornerRadius = 23.dp, iconSize = 22.dp)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(activity.title, color = IslandTokens.Yellow, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(activity.subtitle.ifBlank { "Rear torch active" }, color = IslandTokens.InkSecondary, fontSize = 13.sp, maxLines = 1)
         }
-
-        Row(
-            modifier = Modifier
-                .clip(CircleShape)
-                .background(IslandTokens.Yellow)
-                .clickable(onClick = onTurnOff)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.PowerSettingsNew,
-                contentDescription = "Turn off flashlight",
-                tint = Color.Black,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = "Off",
-                color = Color.Black,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-            )
-        }
+        MiniActionPill("Off", Icons.Rounded.PowerSettingsNew, IslandTokens.Yellow, onTurnOff, filled = true)
     }
 }
 
@@ -1505,58 +1095,19 @@ private fun ExpandedSystemEventCard(
     accentOverride: Color? = null,
 ) {
     val accent = accentOverride ?: IslandTokens.accentFor(activity)
-    Row(
-        modifier = Modifier.fillMaxSize(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        ActivityArtworkBadge(
-            activity = activity,
-            size = 46.dp,
-            cornerRadius = 23.dp,
-            iconSize = 22.dp,
-            accentOverride = accentOverride,
-        )
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Text(
-                text = activity.title,
-                color = IslandTokens.InkPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+    Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        ActivityArtworkBadge(activity = activity, size = 46.dp, cornerRadius = 23.dp, iconSize = 22.dp, accentOverride = accentOverride)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (activity.type == ActivityType.VOLUME && activity.clampedProgress != null) {
-                IslandLinearProgress(
-                    progress = activity.clampedProgress ?: 0f,
-                    color = accent,
-                    height = 5.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                IslandLinearProgress(progress = activity.clampedProgress ?: 0f, color = accent, height = 5.dp, modifier = Modifier.fillMaxWidth())
+            } else if (!activity.telemetryText.isNullOrBlank()) {
+                Text(activity.telemetryText, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
             } else if (activity.subtitle.isNotBlank()) {
-                Text(
-                    text = activity.subtitle,
-                    color = accent,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Text(activity.subtitle, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-
-        RoundActionButton(
-            icon = Icons.Rounded.Close,
-            contentDescription = "Dismiss",
-            background = IslandTokens.Fill,
-            iconTint = IslandTokens.InkSecondary,
-            size = 34.dp,
-            onClick = onDismiss,
-        )
+        RoundActionButton(Icons.Rounded.Close, "Dismiss", IslandTokens.Fill, IslandTokens.InkSecondary, 34.dp, onDismiss)
     }
 }
 
@@ -1564,98 +1115,54 @@ private fun ExpandedSystemEventCard(
 private fun ExpandedNavigationCard(
     activity: IslandActivity,
     accent: Color,
+    mindSpaceEnabled: Boolean,
+    onSaveMindSpace: () -> Unit,
     onOpen: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable(onClick = onOpen),
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(end = 24.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(accent.copy(alpha = 0.22f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = iconForActivity(activity),
-                    contentDescription = activity.statusTag ?: "Navigation",
-                    tint = accent,
-                    modifier = Modifier.size(28.dp),
-                )
+    Column(modifier = Modifier.fillMaxSize().clickable(onClick = onOpen), verticalArrangement = Arrangement.SpaceBetween) {
+        Row(modifier = Modifier.fillMaxWidth().padding(end = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(accent.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) {
+                Icon(iconForActivity(activity), contentDescription = activity.statusTag ?: "Navigation", tint = accent, modifier = Modifier.size(28.dp))
             }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = activity.title,
-                    color = IslandTokens.InkPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(activity.title, color = IslandTokens.InkPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (activity.subtitle.isNotBlank()) {
-                    Text(
-                        text = activity.subtitle,
-                        color = IslandTokens.InkSecondary,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Text(activity.subtitle, color = IslandTokens.InkSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-
-            RoundActionButton(
-                icon = Icons.Rounded.Close,
-                contentDescription = "Dismiss navigation",
-                background = IslandTokens.Fill,
-                iconTint = IslandTokens.InkSecondary,
-                size = 34.dp,
-                onClick = onDismiss,
-            )
+            RoundActionButton(Icons.Rounded.Close, "Dismiss navigation", IslandTokens.Fill, IslandTokens.InkSecondary, 34.dp, onDismiss)
         }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val etaBadge = activity.navEta ?: activity.navDistance ?: "Live route"
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.16f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    text = etaBadge,
-                    color = accent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            MiniActionPill(activity.navEta ?: activity.navDistance ?: "Live route", Icons.AutoMirrored.Rounded.OpenInNew, accent, onOpen)
+            if (mindSpaceEnabled) {
+                MiniActionPill("Save to Travel", Icons.Rounded.AutoAwesome, IslandTokens.Lagoon, onSaveMindSpace)
             }
-
-            Text(
-                text = "Tap to open Maps",
-                color = IslandTokens.InkTertiary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-            )
         }
+    }
+}
+
+@Composable
+private fun MiniActionPill(
+    label: String,
+    icon: ImageVector?,
+    accent: Color,
+    onClick: () -> Unit,
+    filled: Boolean = false,
+) {
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (filled) accent else accent.copy(alpha = 0.16f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = label, tint = if (filled) Color.Black else accent, modifier = Modifier.size(13.dp))
+        }
+        Text(label, color = if (filled) Color.Black else accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
@@ -1669,18 +1176,9 @@ private fun RoundActionButton(
     onClick: () -> Unit,
 ) {
     Box(
-        modifier = Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(background)
-            .clickable(onClick = onClick),
+        modifier = Modifier.size(size).clip(CircleShape).background(background).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = iconTint,
-            modifier = Modifier.size(size * 0.50f),
-        )
+        Icon(icon, contentDescription, tint = iconTint, modifier = Modifier.size(size * 0.50f))
     }
 }
